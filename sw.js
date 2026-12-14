@@ -1,4 +1,4 @@
-const CACHE_NAME = 'dutypay-offline-v13';
+const CACHE_NAME = 'dutypay-offline-v14';
 const CORE_ASSETS = [
   './',
   './index.html',
