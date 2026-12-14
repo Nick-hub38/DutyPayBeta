@@ -348,12 +348,6 @@
       </svg>
     );
 
-    const IconNavFeedback = ({ size = 18, className = '' }) => (
-      <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}>
-        <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-      </svg>
-    );
-
     const IconNavBell = ({ size = 18, className = '' }) => (
       <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}>
         <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
@@ -761,7 +755,7 @@
       'OFF', 'DAY', 'STB', 'SBY', 'ADY', 'ADT', 'LVE', 'ANN', 'VAC', 'SCK', 'SIC',
       'TRN', 'SIM', 'GND', 'RST', 'RES', 'FLT', 'DEP', 'ARR', 'STD', 'STA', 'UTC', 'LOC',
       'CREW', 'DUTY', 'BASE', 'PAGE', 'TOTAL', 'HRS', 'MIN', 'ACT', 'BLK', 'FDP', 'CHK',
-      'OUT', 'NEW', 'OLD', 'END', 'ALL', 'FOR', 'THE', 'AND', 'PER', 'DAY', 'MAX', 'MIN',
+      'OUT', 'NEW', 'OLD', 'END', 'ALL', 'FOR', 'THE', 'AND', 'PER', 'MAX',
       'EUR', 'EZY', 'EJU', 'EZS', 'KLM', 'TRA', 'HV', 'U2', 'DS', 'EC', 'CM', 'FA', 'SCC', 'CC1', 'CC2', 'CC3', 'CC4', 'CC5'
     ]);
 
@@ -1500,14 +1494,42 @@
     };
 
     const REVERSE_EPOS_SLOT_ORDER = [4, 3, 2, 1];
+    const CREW_ID_STORAGE_KEY = 'scifi_commissions_active_crew_id_v1';
+
+    const normalizeSixDigitCrewId = (rawValue) => {
+      return String(rawValue || '').replace(/\D/g, '').slice(0, 6);
+    };
+
+    const getRecordsStorageKey = (id) =>
+      `scifi_commissions_records_v1:crew6:${normalizeSixDigitCrewId(id) || 'empty'}`;
+
+    const loadRecordsForCrew = (id) => {
+      try {
+        const normalizedId = normalizeSixDigitCrewId(id);
+        const scopedKey = getRecordsStorageKey(normalizedId);
+        let saved = localStorage.getItem(scopedKey);
+
+        if (!saved && normalizedId === '000001') {
+          const legacySaved =
+            localStorage.getItem('scifi_commissions_records_v1:10000001') ||
+            localStorage.getItem('scifi_commissions_records_v1');
+          if (legacySaved) {
+            saved = legacySaved;
+            localStorage.setItem(scopedKey, legacySaved);
+          }
+        }
+
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          if (Array.isArray(parsed)) return parsed;
+        }
+      } catch (err) {
+        console.error('Local storage load error:', err);
+      }
+      return [];
+    };
 
     function CommissionTrackerApp() {
-      const CREW_ID_STORAGE_KEY = 'scifi_commissions_active_crew_id_v1';
-
-      const normalizeSixDigitCrewId = (rawValue) => {
-        return String(rawValue || '').replace(/\D/g, '').slice(0, 6);
-      };
-
       const [crewId, setCrewId] = useState(() => {
         try {
           const savedCrewId = localStorage.getItem(CREW_ID_STORAGE_KEY);
@@ -1527,34 +1549,6 @@
           console.error('Crew ID save error:', err);
         }
       }, [crewId]);
-
-      const getRecordsStorageKey = (id) => `scifi_commissions_records_v1:crew6:${normalizeSixDigitCrewId(id) || 'empty'}`;
-
-      const loadRecordsForCrew = (id) => {
-        try {
-          const normalizedId = normalizeSixDigitCrewId(id);
-          const scopedKey = getRecordsStorageKey(normalizedId);
-          let saved = localStorage.getItem(scopedKey);
-
-          if (!saved && normalizedId === '000001') {
-            const legacySaved =
-              localStorage.getItem('scifi_commissions_records_v1:10000001') ||
-              localStorage.getItem('scifi_commissions_records_v1');
-            if (legacySaved) {
-              saved = legacySaved;
-              localStorage.setItem(scopedKey, legacySaved);
-            }
-          }
-
-          if (saved) {
-            const parsed = JSON.parse(saved);
-            if (Array.isArray(parsed)) return parsed;
-          }
-        } catch (err) {
-          console.error('Local storage load error:', err);
-        }
-        return [];
-      };
 
       const [commissions, setCommissions] = useState(() => loadRecordsForCrew(crewId));
       const isInitialCrewLoadRef = useRef(true);
@@ -2232,7 +2226,7 @@
                   value: formatted,
                   editDraft: formatted,
                   isEditing: false,
-                  status: 'pending', // 'pending' | 'confirmed' | 'rejected'
+                  status: 'pending',
                   assignedSlot: null
                 };
               })
@@ -2368,7 +2362,6 @@
         if (targetReading.status === 'confirmed' && targetReading.assignedSlot) {
           chosenSlot = targetReading.assignedSlot;
         } else {
-          // Sequential assignment into empty EPOS slots (1 -> 2 -> 3 -> 4)
           for (let i = 0; i < 4; i++) {
             if (isSlotEmpty(slotsSnapshot[i])) {
               chosenSlot = i + 1;
@@ -2376,7 +2369,6 @@
             }
           }
 
-          // If all 4 slots are occupied, overwrite confirmed readings in reverse order (4 -> 3 -> 2 -> 1)
           if (chosenSlot === null) {
             const orderIdx = reverseOverwriteCursorRef.current % REVERSE_EPOS_SLOT_ORDER.length;
             chosenSlot = REVERSE_EPOS_SLOT_ORDER[orderIdx];
@@ -3902,7 +3894,6 @@
                           </div>
                         )}
 
-                        {/* SECTOR PAY SUMMARY BOX */}
                         <div className="flex items-center gap-2 h-[36px]">
                           <div className="flex-1 h-full px-2.5 bg-white/5 rounded-lg border border-white/15 flex items-center justify-between gap-2 min-w-0">
                             {(() => {
@@ -3967,7 +3958,6 @@
                           </button>
                         </div>
 
-                        {/* NON-SALE OPTIONS DIRECTLY BENEATH SECTOR PAY SUMMARY BOX */}
                         <div className="grid grid-cols-4 gap-1.5 w-full h-[34px] pt-0.5">
                           {directNonSaleButtons.map((btn) => (
                             <button
@@ -4924,25 +4914,16 @@
                                   <div className="inline-flex items-center justify-center gap-1 flex-wrap">
                                     {isSaleDay ? (
                                       <>
-                                        <span
-                                          className={`inline-block px-1.5 py-0.5 rounded border text-[9px] font-bold uppercase ${statusBadgeStyle}`}
-                                        >
-                                          {item.details || '2 Sectors'}
-                                        </span>
                                         {item.sectorCode && (
                                           <span className="inline-block px-1.5 py-0.5 rounded border border-white/25 bg-white/10 text-[9px] font-mono text-white font-semibold">
                                             {item.sectorCode}
                                           </span>
                                         )}
-                                        <span
-                                          className={`inline-block px-1 py-0.5 rounded border text-[8.5px] font-mono font-bold ${
-                                            item.cc5OnBoard
-                                              ? 'border-[#00E5FF]/45 bg-[#00E5FF]/15 text-[#00E5FF]'
-                                              : 'border-white/20 bg-white/5 text-gray-300'
-                                          }`}
-                                        >
-                                          {item.cc5OnBoard ? '5' : '4'}
-                                        </span>
+                                        {item.cc5OnBoard && (
+                                          <span className="inline-block px-1.5 py-0.5 rounded border text-[8.5px] font-mono font-bold uppercase border-[#00E5FF]/45 bg-[#00E5FF]/15 text-[#00E5FF]">
+                                            5 Crew
+                                          </span>
+                                        )}
                                       </>
                                     ) : (
                                       <span
@@ -5006,29 +4987,30 @@
                   />
                 </div>
 
-                {/* FULL-WIDTH TODAY'S GROSS TOTAL + GRID OF MONTHLY TOTALS & DAILY AVERAGES */}
+                {/* FULL-WIDTH TODAY'S GROSS TOTAL (GREEN) + GRID OF MONTHLY TOTALS & DAILY AVERAGES */}
                 <div className="flex flex-col gap-2.5">
-                  <div className="panel-bg rounded-xl p-3.5 sm:p-4 relative overflow-hidden flex items-center justify-between gap-3">
+                  <div className="panel-bg rounded-xl p-3.5 sm:p-4 relative overflow-hidden flex items-center justify-between gap-3 !border-[#00FF87]/85 shadow-[0_0_14px_rgba(0,255,135,0.35),inset_0_0_8px_rgba(0,255,135,0.12)]">
                     <div
                       aria-hidden="true"
-                      className="absolute top-0 left-0 w-1 h-full rounded-l-xl bg-[#00E5FF] shadow-[0_0_10px_#00E5FF]"
+                      className="absolute top-0 left-0 w-1 h-full rounded-l-xl bg-[#00FF87] shadow-[0_0_10px_#00FF87]"
                     />
                     <div className="flex flex-col min-w-0">
-                      <span className="text-[11px] uppercase tracking-widest text-[#00E5FF]/80 font-semibold flex items-center gap-1.5">
-                        <IconTotalLayers size={13} className="shrink-0 text-[#00E5FF]" />
+                      <span className="text-[11px] uppercase tracking-widest text-[#00FF87]/90 font-semibold flex items-center gap-1.5">
+                        <IconTotalLayers size={13} className="shrink-0 text-[#00FF87]" />
                         <span>Today&apos;s Gross Total</span>
                       </span>
-                      <span className="text-[10px] font-mono text-[#00E5FF]/55 mt-0.5">
-                        All gross values for {toDateStr(new Date())} (Comm Gross + Sector Pay + B &amp; A)
+                      <span className="text-[10px] font-mono text-[#00FF87]/65 mt-0.5">
+                        All gross values for today (Sector Pay + B &amp; A + Comm Gross)
                       </span>
                     </div>
-                    <div className="text-xl sm:text-2xl font-bold text-[#00E5FF] text-glow-blue font-numbers leading-none shrink-0">
+                    <div className="text-xl sm:text-2xl font-bold text-[#00FF87] text-glow-green font-numbers leading-none shrink-0">
                       {formatCurrency(todaysGrossTotal)}
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 sm:gap-3">
-                    {/* SECTOR PAY: MONTH TOTAL & DAILY AVG */}
+                  {/* ORDER: SECTOR PAY PAIR -> B&A PAIR -> COMM GROSS PAIR -> COMM NET PAIR */}
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3">
+                    {/* 1. SECTOR PAY: MONTH & DAILY AVG */}
                     <div className="panel-bg rounded-xl p-3 relative overflow-hidden flex flex-col justify-between gap-1.5">
                       <div
                         aria-hidden="true"
@@ -5057,7 +5039,7 @@
                       </div>
                     </div>
 
-                    {/* B & A: MONTH TOTAL & DAILY AVG */}
+                    {/* 2. B & A: MONTH & DAILY AVG */}
                     <div className="panel-bg rounded-xl p-3 relative overflow-hidden flex flex-col justify-between gap-1.5">
                       <div
                         aria-hidden="true"
@@ -5086,7 +5068,36 @@
                       </div>
                     </div>
 
-                    {/* COMM NET: MONTH TOTAL & DAILY AVG */}
+                    {/* 3. COMM GROSS: MONTH & DAILY AVG */}
+                    <div className="panel-bg rounded-xl p-3 relative overflow-hidden flex flex-col justify-between gap-1.5">
+                      <div
+                        aria-hidden="true"
+                        className="absolute top-0 left-0 w-1 h-full rounded-l-xl bg-[#00E5FF] shadow-[0_0_8px_#00E5FF]"
+                      />
+                      <span className="text-[10px] uppercase tracking-wider text-[#00E5FF]/90 font-semibold flex items-center gap-1">
+                        <IconTotalLayers size={12} className="shrink-0 text-[#00E5FF]" />
+                        <span>Comm Gross Month</span>
+                      </span>
+                      <div className="text-base sm:text-lg font-bold text-[#00E5FF] text-glow-blue font-numbers leading-none">
+                        {formatCurrency(stats.totalGross)}
+                      </div>
+                    </div>
+
+                    <div className="panel-bg rounded-xl p-3 relative overflow-hidden flex flex-col justify-between gap-1.5">
+                      <div
+                        aria-hidden="true"
+                        className="absolute top-0 left-0 w-1 h-full rounded-l-xl bg-[#00E5FF]/70"
+                      />
+                      <span className="text-[10px] uppercase tracking-wider text-[#00E5FF]/80 font-semibold flex items-center gap-1">
+                        <IconAverageTrend size={12} className="shrink-0 text-[#00E5FF]/85" />
+                        <span>Comm Gross Daily Avg</span>
+                      </span>
+                      <div className="text-base sm:text-lg font-bold text-[#00E5FF]/95 font-numbers leading-none">
+                        {formatCurrency(stats.avgGross)}
+                      </div>
+                    </div>
+
+                    {/* 4. COMM NET: MONTH & DAILY AVG */}
                     <div className="panel-bg rounded-xl p-3 relative overflow-hidden flex flex-col justify-between gap-1.5">
                       <div
                         aria-hidden="true"
@@ -5118,300 +5129,371 @@
                 </div>
               </div>
 
-              {/* PAGE 3: CREW PROFILE & ROSTER SETTINGS */}
-              <div
-                className={`lg:col-span-12 flex flex-col gap-3 ${
-                  activeMobilePage === 2 ? 'flex' : 'hidden'
-                }`}
-              >
-                <form
-                  onSubmit={handleSaveProfile}
-                  className="panel-bg rounded-xl p-4 sm:p-5 relative overflow-hidden flex flex-col gap-4 max-w-2xl w-full mx-auto"
-                >
-                  <div
-                    aria-hidden="true"
-                    className="absolute top-0 left-0 w-1 h-full rounded-l-xl bg-[#00E5FF] shadow-[0_0_10px_#00E5FF]"
-                  />
-
-                  <div className="flex items-center justify-between gap-2 border-b border-[#00E5FF]/15 pb-3">
-                    <div className="flex items-center gap-2">
-                      <IconUserProfile size={16} className="text-[#00E5FF]" />
-                      <h2 className="text-xs uppercase tracking-widest text-[#00E5FF] font-bold">
-                        Crew Profile &amp; Roster
-                      </h2>
-                    </div>
-                    {profileSavedNotice && (
-                      <span className="text-[10px] font-mono uppercase text-[#00FF87]">
-                        {profileSavedNotice}
+              {activeMobilePage === 2 && (
+                <div className="lg:col-span-12 flex flex-col gap-2">
+                  <div className="panel-bg rounded-xl p-2.5 sm:p-3 relative overflow-hidden">
+                    <div
+                      aria-hidden="true"
+                      className="absolute top-0 left-0 w-1 h-full rounded-l-xl bg-[#00E5FF] shadow-[0_0_10px_#00E5FF] pointer-events-none"
+                    />
+                    <div className="flex items-center justify-between mb-2">
+                      <span className="text-xs font-mono uppercase tracking-widest text-[#00E5FF] font-semibold">
+                        Crew Profile
                       </span>
-                    )}
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div className="flex flex-col gap-1">
-                      <label className="text-[10px] font-mono uppercase tracking-wider text-[#00E5FF]/80">
-                        Crew ID (6 Digits) *
-                      </label>
-                      <input
-                        type="text"
-                        inputMode="numeric"
-                        maxLength={6}
-                        value={profileCrewDraft}
-                        onChange={(e) => setProfileCrewDraft(normalizeSixDigitCrewId(e.target.value))}
-                        placeholder="e.g. 840802"
-                        className="h-9 px-3 rounded-lg bg-[#030712]/70 border border-[#00E5FF]/35 focus:border-[#00E5FF] text-xs font-numbers text-white outline-none"
-                      />
+                      {isProfileLocked && (
+                        <span className="px-2.5 py-1 rounded-lg bg-[#FF6A00]/15 border border-[#FF6A00]/40 text-[10px] font-mono uppercase tracking-wider text-[#FF6A00]">
+                          Required First
+                        </span>
+                      )}
                     </div>
 
-                    <div className="flex flex-col gap-1">
-                      <label className="text-[10px] font-mono uppercase tracking-wider text-[#00E5FF]/80">
-                        Role *
-                      </label>
-                      <select
-                        value={profileData.role}
-                        onChange={(e) =>
-                          setProfileData((prev) => ({ ...prev, role: e.target.value }))
-                        }
-                        className="h-9 px-3 rounded-lg bg-[#030712]/70 border border-[#00E5FF]/35 focus:border-[#00E5FF] text-xs font-mono text-white outline-none"
-                      >
-                        <option value="">Select Role</option>
-                        <option value="FA">FA (Flight Attendant)</option>
-                        <option value="UPRANKER">UPRANKER</option>
-                        <option value="CM">CM (Cabin Manager)</option>
-                      </select>
-                    </div>
-
-                    <div className="flex flex-col gap-1">
-                      <label className="text-[10px] font-mono uppercase tracking-wider text-[#00E5FF]/80">
-                        First Name *
-                      </label>
-                      <input
-                        type="text"
-                        value={profileData.firstName}
-                        onChange={(e) =>
-                          setProfileData((prev) => ({ ...prev, firstName: e.target.value }))
-                        }
-                        placeholder="First name"
-                        className="h-9 px-3 rounded-lg bg-[#030712]/70 border border-[#00E5FF]/35 focus:border-[#00E5FF] text-xs font-mono text-white outline-none"
-                      />
-                    </div>
-
-                    <div className="flex flex-col gap-1">
-                      <label className="text-[10px] font-mono uppercase tracking-wider text-[#00E5FF]/80">
-                        Last Name
-                      </label>
-                      <input
-                        type="text"
-                        value={profileData.lastName}
-                        onChange={(e) =>
-                          setProfileData((prev) => ({ ...prev, lastName: e.target.value }))
-                        }
-                        placeholder="Last name"
-                        className="h-9 px-3 rounded-lg bg-[#030712]/70 border border-[#00E5FF]/35 focus:border-[#00E5FF] text-xs font-mono text-white outline-none"
-                      />
-                    </div>
-
-                    <div className="flex flex-col gap-1">
-                      <label className="text-[10px] font-mono uppercase tracking-wider text-[#00E5FF]/80">
-                        Base IATA (3 Letters)
-                      </label>
-                      <input
-                        type="text"
-                        maxLength={3}
-                        value={profileData.baseCode}
-                        onChange={(e) =>
-                          setProfileData((prev) => ({
-                            ...prev,
-                            baseCode: e.target.value.replace(/[^a-zA-Z]/g, '').toUpperCase().slice(0, 3)
-                          }))
-                        }
-                        placeholder="AMS"
-                        className="h-9 px-3 rounded-lg bg-[#030712]/70 border border-[#00E5FF]/35 focus:border-[#00E5FF] text-xs font-mono text-white uppercase outline-none"
-                      />
-                    </div>
-
-                    <div className="flex flex-col gap-1">
-                      <label className="text-[10px] font-mono uppercase tracking-wider text-[#00E5FF]/80">
-                        Bijzonder Tarief (%)
-                      </label>
-                      <input
-                        type="text"
-                        inputMode="decimal"
-                        value={profileData.bijzonderPercent}
-                        onChange={(e) =>
-                          setProfileData((prev) => ({
-                            ...prev,
-                            bijzonderPercent: sanitizeDecimalInput(e.target.value)
-                          }))
-                        }
-                        placeholder="40.2"
-                        className="h-9 px-3 rounded-lg bg-[#030712]/70 border border-[#00E5FF]/35 focus:border-[#00E5FF] text-xs font-numbers text-white outline-none"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="border-t border-[#00E5FF]/15 pt-3 flex flex-col gap-2">
-                    <div className="flex items-center justify-between gap-2 flex-wrap">
-                      <span className="text-[10px] font-mono uppercase tracking-wider text-[#00E5FF]/80">
-                        Roster PDF Schedule ({Object.keys(rosterSchedule).length} days loaded)
-                      </span>
-                      <div className="flex items-center gap-2">
-                        <input
-                          ref={rosterPdfInputRef}
-                          type="file"
-                          accept="application/pdf,.pdf"
-                          onChange={handleImportRosterPdf}
-                          className="hidden"
-                        />
-                        <button
-                          type="button"
-                          disabled={isImportingRoster}
-                          onClick={() => rosterPdfInputRef.current?.click()}
-                          className="px-2.5 py-1 rounded-lg bg-[#00E5FF]/15 hover:bg-[#00E5FF]/25 border border-[#00E5FF]/45 text-[#00E5FF] text-[10px] font-mono uppercase tracking-wider transition-all"
-                        >
-                          {isImportingRoster ? 'Importing...' : 'Import Roster PDF'}
-                        </button>
-                        {Object.keys(rosterSchedule).length > 0 && (
-                          <button
-                            type="button"
-                            onClick={handleClearRosterSchedule}
-                            className="px-2.5 py-1 rounded-lg bg-red-500/15 hover:bg-red-500/25 border border-red-500/40 text-red-400 text-[10px] font-mono uppercase tracking-wider transition-all"
+                    <form onSubmit={handleSaveProfile} className="flex flex-col gap-2 text-xs font-mono">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                        <div className="bg-[#030712]/50 border border-[#00E5FF]/25 rounded-lg p-2 flex flex-col gap-0.5">
+                          <label
+                            htmlFor="profile-crew-id"
+                            className="text-[10px] text-[#00E5FF] uppercase tracking-wider font-semibold"
                           >
-                            Clear Roster
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                    {rosterImportStatus && (
-                      <p className="text-[10px] font-mono text-[#00FF87]">{rosterImportStatus}</p>
-                    )}
-                  </div>
+                            Crew ID <span className="text-[#FF6A00]">*</span>
+                          </label>
+                          <input
+                            id="profile-crew-id"
+                            type="text"
+                            inputMode="numeric"
+                            maxLength={6}
+                            required
+                            value={profileCrewDraft}
+                            onChange={(e) => {
+                              const digits = e.target.value.replace(/\D/g, '').slice(0, 6);
+                              setProfileCrewDraft(digits);
+                              if (profileSavedNotice) setProfileSavedNotice('');
+                            }}
+                            placeholder="Enter 6-digit Crew ID"
+                            className="h-[30px] bg-[#0F172A] border border-[#00E5FF]/35 focus:border-[#00E5FF] rounded-md px-2.5 text-sm font-bold font-numbers text-[#00E5FF] outline-none input-clean"
+                          />
+                        </div>
 
-                  <div className="flex items-center justify-end gap-2 pt-1">
-                    <button
-                      type="submit"
-                      className="px-4 py-2 rounded-lg bg-[#00FF87]/20 hover:bg-[#00FF87]/30 border border-[#00FF87] text-[#00FF87] text-xs font-mono font-bold uppercase tracking-widest transition-all"
-                    >
-                      Save Profile
-                    </button>
-                  </div>
-                </form>
-              </div>
+                        <div className="bg-[#030712]/50 border border-[#00E5FF]/25 rounded-lg p-2 grid grid-cols-2 gap-2">
+                          <div className="flex flex-col gap-1 min-w-0">
+                            <label
+                              htmlFor="profile-first-name"
+                              className="text-[10px] text-[#00E5FF] uppercase tracking-wider font-semibold truncate"
+                            >
+                              First Name <span className="text-[#FF6A00]">*</span>
+                            </label>
+                            <input
+                              id="profile-first-name"
+                              type="text"
+                              required
+                              value={profileData.firstName}
+                              onChange={(e) => {
+                                setProfileData((prev) => ({ ...prev, firstName: e.target.value }));
+                                if (profileSavedNotice) setProfileSavedNotice('');
+                              }}
+                              placeholder="First name"
+                              className="w-full h-[30px] bg-[#0F172A] border border-[#00E5FF]/35 focus:border-[#00E5FF] rounded-md px-2.5 text-sm text-white outline-none"
+                            />
+                          </div>
 
-              {/* PAGE 4: UPDATES & NOTIFICATIONS */}
-              <div
-                className={`lg:col-span-12 flex flex-col gap-3 ${
-                  activeMobilePage === 3 ? 'flex' : 'hidden'
-                }`}
-              >
-                <div className="panel-bg rounded-xl p-4 sm:p-5 relative overflow-hidden flex flex-col gap-3 max-w-2xl w-full mx-auto">
-                  <div
-                    aria-hidden="true"
-                    className="absolute top-0 left-0 w-1 h-full rounded-l-xl bg-[#00E5FF] shadow-[0_0_10px_#00E5FF]"
-                  />
+                          <div className="flex flex-col gap-1 min-w-0">
+                            <label
+                              htmlFor="profile-last-name"
+                              className="text-[10px] text-[#00E5FF] uppercase tracking-wider font-semibold truncate"
+                            >
+                              Last Name <span className="text-gray-400">(Optional)</span>
+                            </label>
+                            <input
+                              id="profile-last-name"
+                              type="text"
+                              value={profileData.lastName}
+                              onChange={(e) => {
+                                setProfileData((prev) => ({ ...prev, lastName: e.target.value }));
+                                if (profileSavedNotice) setProfileSavedNotice('');
+                              }}
+                              placeholder="Optional"
+                              className="w-full h-[30px] bg-[#0F172A] border border-[#00E5FF]/20 focus:border-[#00E5FF] rounded-md px-2.5 text-sm text-white outline-none"
+                            />
+                          </div>
+                        </div>
 
-                  <div className="flex items-center justify-between gap-2 border-b border-[#00E5FF]/15 pb-2.5">
-                    <div className="flex items-center gap-2">
-                      <IconNavBell size={16} className="text-[#00E5FF]" />
-                      <h2 className="text-xs uppercase tracking-widest text-[#00E5FF] font-bold">
-                        Updates &amp; Notifications
-                      </h2>
-                    </div>
-                    <span className="text-[10px] font-mono uppercase text-[#00E5FF]/70">
-                      {unreadNotificationsCount} Unread
-                    </span>
-                  </div>
+                        <div className="bg-[#030712]/50 border border-[#00E5FF]/25 rounded-lg p-2 flex flex-col gap-0.5">
+                          <label
+                            htmlFor="profile-role"
+                            className="text-[10px] text-[#00E5FF] uppercase tracking-wider font-semibold"
+                          >
+                            Role <span className="text-[#FF6A00]">*</span>
+                          </label>
+                          <select
+                            id="profile-role"
+                            required
+                            value={profileData.role}
+                            onChange={(e) => {
+                              setProfileData((prev) => ({ ...prev, role: e.target.value }));
+                              if (profileSavedNotice) setProfileSavedNotice('');
+                            }}
+                            className="w-full h-[30px] bg-[#0F172A] border border-[#00E5FF]/35 focus:border-[#00E5FF] rounded-md px-2.5 text-sm text-white outline-none"
+                          >
+                            <option value="" disabled className="bg-[#0F172A] text-gray-400">
+                              Select Role
+                            </option>
+                            <option value="FA" className="bg-[#0F172A] text-white">FA</option>
+                            <option value="UPRANKER" className="bg-[#0F172A] text-white">UPRANKER</option>
+                            <option value="CM" className="bg-[#0F172A] text-white">CM</option>
+                          </select>
+                        </div>
 
-                  {isNotificationSenderAllowed && (
-                    <form
-                      onSubmit={handlePublishNotification}
-                      className="p-3 rounded-lg bg-[#030712]/75 border border-[#00E5FF]/30 flex flex-col gap-2"
-                    >
-                      <span className="text-[10px] font-mono uppercase tracking-wider text-[#00E5FF]">
-                        Admin Broadcast
-                      </span>
-                      <input
-                        type="text"
-                        value={notifTitleDraft}
-                        onChange={(e) => setNotifTitleDraft(e.target.value)}
-                        placeholder="Update title"
-                        className="h-8 px-2.5 rounded bg-[#0F172A] border border-[#00E5FF]/30 text-xs font-mono text-white outline-none"
-                      />
-                      <textarea
-                        rows={2}
-                        value={notifBodyDraft}
-                        onChange={(e) => setNotifBodyDraft(e.target.value)}
-                        placeholder="Write update message..."
-                        className="p-2.5 rounded bg-[#0F172A] border border-[#00E5FF]/30 text-xs font-mono text-white outline-none resize-none"
-                      />
-                      <button
-                        type="submit"
-                        className="self-end px-3 py-1 rounded bg-[#00E5FF]/20 hover:bg-[#00E5FF]/30 border border-[#00E5FF] text-[#00E5FF] text-[10px] font-mono font-bold uppercase tracking-wider"
-                      >
-                        Publish Update
-                      </button>
-                    </form>
-                  )}
-
-                  <div className="flex flex-col gap-2">
-                    {notifications.map((notif) => (
-                      <div
-                        key={notif.id}
-                        className={`p-3 rounded-lg border flex items-start justify-between gap-3 ${
-                          notif.read
-                            ? 'bg-[#030712]/45 border-white/10 text-gray-300'
-                            : 'bg-[#00E5FF]/10 border-[#00E5FF]/40 text-white'
-                        }`}
-                      >
-                        <div className="flex flex-col gap-1 min-w-0">
-                          <div className="flex items-center gap-2">
-                            <span className="text-xs font-mono font-bold text-[#00E5FF]">
-                              {notif.title}
-                            </span>
-                            {!notif.read && (
-                              <span className="px-1.5 py-0.5 rounded bg-[#FF6A00]/25 border border-[#FF6A00]/50 text-[#FF6A00] text-[8.5px] font-mono uppercase font-bold">
-                                New
-                              </span>
+                        <div className="bg-[#030712]/50 border border-[#00E5FF]/15 rounded-lg p-2 flex flex-col gap-0.5">
+                          <label
+                            htmlFor="profile-bijzonder-percent"
+                            className="text-[10px] text-[#00E5FF] uppercase tracking-wider font-semibold"
+                          >
+                            Bijzonder % <span className="text-gray-400">(Optional)</span>
+                          </label>
+                          <div className="relative flex items-center h-[30px] bg-[#0F172A] border border-[#00E5FF]/20 focus-within:border-[#00E5FF] rounded-md px-2.5">
+                            <input
+                              id="profile-bijzonder-percent"
+                              type="text"
+                              inputMode="decimal"
+                              value={profileData.bijzonderPercent}
+                              onChange={(e) => {
+                                const cleaned = sanitizeDecimalInput(e.target.value);
+                                setProfileData((prev) => ({ ...prev, bijzonderPercent: cleaned }));
+                                if (profileSavedNotice) setProfileSavedNotice('');
+                              }}
+                              placeholder="on the top right of your payslip"
+                              className="w-full bg-transparent text-sm text-white outline-none input-clean pr-4"
+                            />
+                            {String(profileData.bijzonderPercent || '').trim() !== '' && (
+                              <span className="text-xs font-numbers text-[#00E5FF]/80 ml-1 select-none">%</span>
                             )}
                           </div>
-                          <p className="text-xs font-mono text-gray-200 whitespace-pre-line">
-                            {notif.message}
-                          </p>
                         </div>
 
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          {!notif.read && (
+                        <div className="bg-[#030712]/50 border border-[#00E5FF]/15 rounded-lg p-2 flex flex-col gap-0.5">
+                          <label
+                            htmlFor="profile-base-code"
+                            className="text-[10px] text-[#00E5FF] uppercase tracking-wider font-semibold"
+                          >
+                            Base <span className="text-gray-400">(Optional)</span>
+                          </label>
+                          <input
+                            id="profile-base-code"
+                            type="text"
+                            maxLength={3}
+                            value={profileData.baseCode}
+                            onChange={(e) => {
+                              const cleaned = e.target.value.replace(/[^a-zA-Z]/g, '').toUpperCase().slice(0, 3);
+                              setProfileData((prev) => ({ ...prev, baseCode: cleaned }));
+                              if (profileSavedNotice) setProfileSavedNotice('');
+                            }}
+                            placeholder="e.g. AMS"
+                            className="w-full h-[30px] bg-[#0F172A] border border-[#00E5FF]/20 focus:border-[#00E5FF] rounded-md px-2.5 text-sm uppercase text-white outline-none"
+                          />
+                        </div>
+
+                        <div className="bg-[#030712]/50 border border-[#00E5FF]/15 rounded-lg p-2 flex flex-col gap-0.5">
+                          <label
+                            htmlFor="profile-email"
+                            className="text-[10px] text-[#00E5FF] uppercase tracking-wider font-semibold"
+                          >
+                            Email <span className="text-gray-400">(Optional)</span>
+                          </label>
+                          <input
+                            id="profile-email"
+                            type="email"
+                            value={profileData.email}
+                            onChange={(e) => {
+                              setProfileData((prev) => ({ ...prev, email: e.target.value }));
+                              if (profileSavedNotice) setProfileSavedNotice('');
+                            }}
+                            placeholder="crew@example.com"
+                            className="w-full h-[30px] bg-[#0F172A] border border-[#00E5FF]/20 focus:border-[#00E5FF] rounded-md px-2.5 text-sm text-white outline-none"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="bg-[#030712]/50 border border-[#00E5FF]/20 rounded-lg p-2 flex flex-col gap-1.5">
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <span className="text-[10px] text-[#00E5FF] uppercase tracking-wider font-semibold">
+                            Roster PDF Schedule <span className="text-gray-400">(Optional)</span>
+                          </span>
+                          <span className="text-[10px] text-[#00FF87] font-mono">
+                            {Object.keys(rosterSchedule).length} days synced
+                          </span>
+                        </div>
+
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <input
+                            ref={rosterPdfInputRef}
+                            type="file"
+                            accept="application/pdf,.pdf"
+                            onChange={handleImportRosterPdf}
+                            className="hidden"
+                          />
+                          <button
+                            type="button"
+                            disabled={isImportingRoster}
+                            onClick={() => rosterPdfInputRef.current?.click()}
+                            className="px-3 py-1.5 rounded-lg bg-[#00E5FF]/15 hover:bg-[#00E5FF]/25 border border-[#00E5FF]/45 text-[#00E5FF] text-[10px] font-mono uppercase tracking-wider transition-all disabled:opacity-50"
+                          >
+                            {isImportingRoster ? 'Importing PDF...' : 'Upload Roster PDF'}
+                          </button>
+
+                          {Object.keys(rosterSchedule).length > 0 && (
                             <button
                               type="button"
-                              onClick={() => handleAcknowledgeNotification(notif.id)}
-                              className="px-2 py-1 rounded bg-[#00FF87]/15 hover:bg-[#00FF87]/25 border border-[#00FF87]/50 text-[#00FF87] text-[9px] font-mono uppercase font-bold"
+                              onClick={handleClearRosterSchedule}
+                              className="px-2.5 py-1.5 rounded-lg bg-red-500/10 hover:bg-red-500/20 border border-red-500/35 text-red-400 text-[10px] font-mono uppercase tracking-wider transition-all"
                             >
-                              Ack
+                              Clear Roster
                             </button>
                           )}
-                          {isNotificationSenderAllowed && (
-                            <button
-                              type="button"
-                              onClick={() => handleDeleteNotification(notif.id)}
-                              className="p-1 rounded text-red-400/75 hover:text-red-400 hover:bg-red-500/10"
-                              title="Delete update"
-                            >
-                              <IconTrash size={12} />
-                            </button>
+
+                          {rosterImportStatus && (
+                            <span className="text-[10px] font-mono text-[#00FF87]">
+                              {rosterImportStatus}
+                            </span>
                           )}
                         </div>
                       </div>
-                    ))}
+
+                      <div className="flex items-center justify-between gap-2 pt-0.5">
+                        {profileSavedNotice ? (
+                          <span
+                            className={`text-xs font-mono ${
+                              profileSavedNotice === 'Profile saved' ? 'text-[#00FF87]' : 'text-[#FF6A00]'
+                            }`}
+                          >
+                            {profileSavedNotice}
+                          </span>
+                        ) : (
+                          <span className="text-[10px] text-gray-400 font-mono">
+                            * Mandatory fields
+                          </span>
+                        )}
+                        <button
+                          type="submit"
+                          className="ml-auto px-4 py-1.5 rounded-lg bg-[#00FF87]/20 hover:bg-[#00FF87]/30 border border-[#00FF87]/60 text-[#00FF87] text-xs font-mono font-bold uppercase tracking-widest transition-all"
+                        >
+                          Save Profile
+                        </button>
+                      </div>
+                    </form>
                   </div>
                 </div>
-              </div>
+              )}
+
+              {activeMobilePage === 3 && (
+                <div className="lg:col-span-12 flex flex-col gap-3">
+                  <div className="panel-bg rounded-xl p-4 sm:p-5 relative overflow-hidden">
+                    <div
+                      aria-hidden="true"
+                      className="absolute top-0 left-0 w-1 h-full rounded-l-xl bg-[#00E5FF] shadow-[0_0_10px_#00E5FF] pointer-events-none"
+                    />
+                    <div className="flex items-center justify-between mb-3">
+                      <span className="text-xs font-mono uppercase tracking-widest text-[#00E5FF] font-semibold">
+                        Updates &amp; Notifications
+                      </span>
+                      <span className="text-[10px] font-mono uppercase text-[#00E5FF]/60">
+                        {unreadNotificationsCount} Unread
+                      </span>
+                    </div>
+
+                    {isNotificationSenderAllowed && (
+                      <form
+                        onSubmit={handlePublishNotification}
+                        className="mb-4 p-3 rounded-xl bg-[#030712]/70 border border-[#00E5FF]/30 flex flex-col gap-2"
+                      >
+                        <span className="text-[10px] font-mono uppercase tracking-wider text-[#00FF87] font-bold">
+                          Admin Broadcast (Crew 840802)
+                        </span>
+                        <input
+                          type="text"
+                          value={notifTitleDraft}
+                          onChange={(e) => setNotifTitleDraft(e.target.value)}
+                          placeholder="Update title (e.g. v2.3 Roster Sync)"
+                          className="h-8 bg-[#0F172A] border border-[#00E5FF]/25 focus:border-[#00E5FF] rounded-lg px-2.5 text-xs font-mono text-white outline-none"
+                        />
+                        <textarea
+                          rows={2}
+                          value={notifBodyDraft}
+                          onChange={(e) => setNotifBodyDraft(e.target.value)}
+                          placeholder="Write update message for crew..."
+                          className="bg-[#0F172A] border border-[#00E5FF]/25 focus:border-[#00E5FF] rounded-lg p-2.5 text-xs font-mono text-white outline-none resize-none"
+                        />
+                        <div className="flex justify-end">
+                          <button
+                            type="submit"
+                            className="px-3.5 py-1.5 rounded-lg bg-[#00FF87]/20 hover:bg-[#00FF87]/30 border border-[#00FF87]/60 text-[#00FF87] text-[10px] font-mono font-bold uppercase tracking-widest transition-all"
+                          >
+                            Publish Update
+                          </button>
+                        </div>
+                      </form>
+                    )}
+
+                    <div className="flex flex-col gap-2.5">
+                      {notifications.length === 0 ? (
+                        <div className="py-8 text-center text-xs font-mono text-[#00E5FF]/40 uppercase">
+                          No notifications available
+                        </div>
+                      ) : (
+                        notifications.map((notif) => (
+                          <div
+                            key={notif.id}
+                            className={`p-3 rounded-xl border flex items-start justify-between gap-3 transition-colors ${
+                              notif.read
+                                ? 'bg-[#030712]/40 border-[#00E5FF]/15 text-gray-300'
+                                : 'bg-[#030712]/80 border-[#00E5FF]/45 text-white'
+                            }`}
+                          >
+                            <div className="flex flex-col gap-1 min-w-0">
+                              <div className="flex items-center gap-2">
+                                {!notif.read && (
+                                  <span className="w-2 h-2 rounded-full bg-[#FF6A00] shrink-0" />
+                                )}
+                                <span className="text-xs font-mono font-bold text-[#00E5FF] truncate">
+                                  {notif.title}
+                                </span>
+                              </div>
+                              <p className="text-xs font-mono text-gray-200 whitespace-pre-line break-words">
+                                {notif.message}
+                              </p>
+                            </div>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              {!notif.read && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleAcknowledgeNotification(notif.id)}
+                                  className="px-2 py-1 rounded-lg bg-[#00FF87]/15 hover:bg-[#00FF87]/25 border border-[#00FF87]/45 text-[#00FF87] text-[9px] font-mono font-bold uppercase"
+                                >
+                                  Read
+                                </button>
+                              )}
+                              {isNotificationSenderAllowed && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteNotification(notif.id)}
+                                  className="p-1.5 rounded-lg bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 text-red-400"
+                                  title="Delete notification"
+                                >
+                                  <IconTrash size={12} />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
           </div>
 
-          {/* FEEDBACK MODAL */}
           {isFeedbackOpen && (
             <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-              <div className="panel-bg rounded-xl p-4 sm:p-5 max-w-md w-full border border-[#00E5FF]/35 flex flex-col gap-3">
+              <div className="w-full max-w-md bg-[#0F172A] border border-[#00E5FF]/40 rounded-2xl p-4 flex flex-col gap-3 shadow-[0_0_30px_rgba(0,229,255,0.2)]">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-mono uppercase tracking-widest text-[#00E5FF] font-bold">
                     Send Feedback
@@ -5419,30 +5501,34 @@
                   <button
                     type="button"
                     onClick={() => setIsFeedbackOpen(false)}
-                    className="text-gray-400 hover:text-white p-1"
+                    className="p-1 rounded-lg text-gray-400 hover:text-white hover:bg-white/10"
+                    aria-label="Close feedback modal"
                   >
                     <IconX size={14} />
                   </button>
                 </div>
+
                 <textarea
                   rows={4}
                   value={feedbackText}
                   onChange={(e) => setFeedbackText(e.target.value)}
-                  placeholder="Share suggestions, bugs, or roster notes..."
-                  className="w-full p-2.5 rounded-lg bg-[#030712]/80 border border-[#00E5FF]/30 focus:border-[#00E5FF] text-xs font-mono text-white outline-none resize-none"
+                  placeholder="Describe any bug, suggestion, or route/rate update..."
+                  className="w-full bg-[#030712] border border-[#00E5FF]/30 focus:border-[#00E5FF] rounded-xl p-2.5 text-xs font-mono text-white outline-none resize-none"
                 />
+
                 <div className="flex items-center justify-between gap-2">
                   <button
                     type="button"
                     onClick={handleCopyFeedbackDraft}
-                    className="px-3 py-1.5 rounded-lg bg-[#00E5FF]/15 hover:bg-[#00E5FF]/25 border border-[#00E5FF]/40 text-[#00E5FF] text-[10px] font-mono uppercase font-bold"
+                    className="px-3 py-1.5 rounded-lg bg-[#00E5FF]/10 hover:bg-[#00E5FF]/20 border border-[#00E5FF]/35 text-[#00E5FF] text-[10px] font-mono uppercase tracking-wider"
                   >
-                    {feedbackCopied ? 'Copied!' : 'Copy Draft'}
+                    {feedbackCopied ? 'Copied' : 'Copy Draft'}
                   </button>
+
                   <button
                     type="button"
                     onClick={handleSendFeedback}
-                    className="px-3.5 py-1.5 rounded-lg bg-[#00FF87]/20 hover:bg-[#00FF87]/30 border border-[#00FF87] text-[#00FF87] text-[10px] font-mono uppercase font-bold"
+                    className="px-4 py-1.5 rounded-lg bg-[#00FF87]/20 hover:bg-[#00FF87]/30 border border-[#00FF87]/60 text-[#00FF87] text-[10px] font-mono font-bold uppercase tracking-widest"
                   >
                     Open Mail
                   </button>
@@ -5451,89 +5537,76 @@
             </div>
           )}
 
-          {/* BOTTOM NAVIGATION BAR */}
           <nav
             aria-label="Primary Navigation"
+            className="fixed bottom-0 inset-x-0 z-40 bg-[#060B18]/95 backdrop-blur-md border-t border-[#00E5FF]/25"
             style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
-            className="fixed bottom-0 inset-x-0 z-40 bg-[#060B18]/95 backdrop-blur-md border-t border-[#00E5FF]/20"
           >
-            <div className="max-w-xl mx-auto grid grid-cols-4 h-14">
+            <div className="max-w-[90rem] mx-auto px-3 py-1.5 flex items-center justify-around gap-1">
               <button
                 type="button"
-                onClick={() => {
-                  if (isProfileLocked) {
-                    setActiveMobilePage(2);
-                    setProfileSavedNotice('Crew ID and First Name are mandatory');
-                    return;
-                  }
-                  setActiveMobilePage(0);
-                }}
-                className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-mono uppercase tracking-wider transition-colors ${
+                disabled={isProfileLocked}
+                onClick={() => setActiveMobilePage(0)}
+                className={`flex flex-col items-center justify-center py-1 px-3 rounded-xl transition-all disabled:opacity-35 ${
                   activeMobilePage === 0
-                    ? 'text-[#00E5FF] text-glow-blue font-bold'
+                    ? 'text-[#00E5FF] bg-[#00E5FF]/15 border border-[#00E5FF]/40'
                     : 'text-gray-400 hover:text-white'
                 }`}
               >
-                <IconNavHome size={17} />
-                <span>Log</span>
+                <IconNavHome size={18} />
+                <span className="text-[9px] font-mono uppercase tracking-wider mt-0.5">Entry</span>
               </button>
 
               <button
                 type="button"
-                onClick={() => {
-                  if (isProfileLocked) {
-                    setActiveMobilePage(2);
-                    setProfileSavedNotice('Crew ID and First Name are mandatory');
-                    return;
-                  }
-                  setActiveMobilePage(1);
-                }}
-                className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-mono uppercase tracking-wider transition-colors ${
+                disabled={isProfileLocked}
+                onClick={() => setActiveMobilePage(1)}
+                className={`flex flex-col items-center justify-center py-1 px-3 rounded-xl transition-all disabled:opacity-35 ${
                   activeMobilePage === 1
-                    ? 'text-[#00E5FF] text-glow-blue font-bold'
+                    ? 'text-[#00E5FF] bg-[#00E5FF]/15 border border-[#00E5FF]/40'
                     : 'text-gray-400 hover:text-white'
                 }`}
               >
-                <IconNavRecords size={17} />
-                <span>Records</span>
+                <IconNavRecords size={18} />
+                <span className="text-[9px] font-mono uppercase tracking-wider mt-0.5">Records</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => setActiveMobilePage(2)}
-                className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-mono uppercase tracking-wider transition-colors ${
+                className={`flex flex-col items-center justify-center py-1 px-3 rounded-xl transition-all ${
                   activeMobilePage === 2
-                    ? 'text-[#00E5FF] text-glow-blue font-bold'
+                    ? 'text-[#00E5FF] bg-[#00E5FF]/15 border border-[#00E5FF]/40'
                     : 'text-gray-400 hover:text-white'
                 }`}
               >
-                <IconUserProfile size={17} />
-                <span>Profile</span>
+                <IconUserProfile size={18} />
+                <span className="text-[9px] font-mono uppercase tracking-wider mt-0.5">Profile</span>
               </button>
 
               <button
                 type="button"
-                onClick={() => {
-                  handleOpenNotifications();
-                  if (!isProfileLocked) {
-                    handleOpenFeedback();
-                  }
-                }}
-                className={`relative flex flex-col items-center justify-center gap-0.5 text-[10px] font-mono uppercase tracking-wider transition-colors ${
+                onClick={handleOpenNotifications}
+                className={`relative flex flex-col items-center justify-center py-1 px-3 rounded-xl transition-all ${
                   activeMobilePage === 3
-                    ? 'text-[#00E5FF] text-glow-blue font-bold'
+                    ? 'text-[#00E5FF] bg-[#00E5FF]/15 border border-[#00E5FF]/40'
                     : 'text-gray-400 hover:text-white'
                 }`}
               >
-                <div className="relative">
-                  <IconNavBell size={17} />
-                  {unreadNotificationsCount > 0 && (
-                    <span className="absolute -top-1 -right-1.5 min-w-[14px] h-[14px] px-0.5 rounded-full bg-[#FF6A00] text-[#030712] text-[8.5px] font-numbers font-bold flex items-center justify-center">
-                      {unreadNotificationsCount}
-                    </span>
-                  )}
-                </div>
-                <span>Updates</span>
+                <IconNavBell size={18} />
+                {unreadNotificationsCount > 0 && (
+                  <span className="absolute top-0.5 right-2 w-2 h-2 rounded-full bg-[#FF6A00]" />
+                )}
+                <span className="text-[9px] font-mono uppercase tracking-wider mt-0.5">Updates</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleOpenFeedback}
+                className="flex flex-col items-center justify-center py-1 px-3 rounded-xl text-gray-400 hover:text-[#00FF87] transition-all"
+              >
+                <IconEdit size={18} />
+                <span className="text-[9px] font-mono uppercase tracking-wider mt-0.5">Feedback</span>
               </button>
             </div>
           </nav>
@@ -5541,8 +5614,8 @@
       );
     }
 
-    const root = ReactDOM.createRoot(document.getElementById('root'));
-    root.render(
+    const rootEl = document.getElementById('root');
+    ReactDOM.createRoot(rootEl).render(
       <PreviewErrorBoundary>
         <CommissionTrackerApp />
       </PreviewErrorBoundary>
