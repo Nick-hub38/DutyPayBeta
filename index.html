@@ -68,22 +68,6 @@
     ::-webkit-scrollbar-thumb { background: rgba(0, 229, 255, 0.3); border-radius: 4px; }
     ::-webkit-scrollbar-thumb:hover { background: rgba(0, 229, 255, 0.6); }
 
-    @keyframes scifi-charge-pulse {
-      0% {
-        transform: scale(0);
-        opacity: 0.90;
-        filter: blur(1px) drop-shadow(0 0 10px rgba(255, 106, 0, 0.9));
-      }
-      100% {
-        transform: scale(1.80);
-        opacity: 0;
-        filter: blur(14px) drop-shadow(0 0 30px rgba(255, 106, 0, 0.95));
-      }
-    }
-
-    .animate-single-pulse {
-      animation: scifi-charge-pulse 2.5s cubic-bezier(0.1, 0.8, 0.15, 1) forwards;
-    }
 
     @keyframes day-wheel-advance {
       0% {
@@ -1496,6 +1480,20 @@
 
     const REVERSE_EPOS_SLOT_ORDER = [4, 3, 2, 1];
     const CREW_ID_STORAGE_KEY = 'scifi_commissions_active_crew_id_v1';
+    const PROFILE_STORAGE_KEY = 'scifi_commissions_crew_profile_v1';
+    const NOTIFICATIONS_STORAGE_KEY = 'scifi_commissions_notifications_v1';
+    const ROSTER_STORAGE_KEY = 'scifi_commissions_roster_schedule_v1';
+    const ADMIN_PROTECTED_CREW_ID = '840802';
+    const ADMIN_ACCESS_PASSWORD = '026930';
+
+    const sanitizeDecimalInput = (raw) => {
+      const cleaned = String(raw || '').replace(',', '.').replace(/[^0-9.]/g, '');
+      const parts = cleaned.split('.');
+      if (parts.length > 2) {
+        return `${parts[0]}.${parts.slice(1).join('')}`;
+      }
+      return cleaned;
+    };
 
     const normalizeSixDigitCrewId = (rawValue) => {
       return String(rawValue || '').replace(/\D/g, '').slice(0, 6);
@@ -1530,11 +1528,32 @@
       return [];
     };
 
+    const isValidCrewId = (rawId) => {
+      const normalized = normalizeSixDigitCrewId(rawId);
+      return /^\d{6}$/.test(normalized) && normalized !== '000000';
+    };
+
+    const isValidRole = (rawRole) =>
+      ['FA', 'UPRANKER', 'CM'].includes(String(rawRole || '').toUpperCase());
+
     function CommissionTrackerApp() {
       const [crewId, setCrewId] = useState(() => {
         try {
           const savedCrewId = localStorage.getItem(CREW_ID_STORAGE_KEY);
-          if (savedCrewId && /^\d{6}$/.test(savedCrewId) && savedCrewId !== '000000') {
+          const savedProfileRaw = localStorage.getItem(PROFILE_STORAGE_KEY);
+          const parsedProfile = savedProfileRaw ? JSON.parse(savedProfileRaw) : null;
+          const hasSavedFirst = Boolean(String(parsedProfile?.firstName || '').trim());
+          const hasSavedRole = ['FA', 'UPRANKER', 'CM'].includes(
+            String(parsedProfile?.role || '').toUpperCase()
+          );
+
+          if (
+            savedCrewId &&
+            /^\d{6}$/.test(savedCrewId) &&
+            savedCrewId !== '000000' &&
+            hasSavedFirst &&
+            hasSavedRole
+          ) {
             return savedCrewId;
           }
         } catch (err) {
@@ -1581,7 +1600,6 @@
       const [epos3, setEpos3] = useState('');
       const [epos4, setEpos4] = useState('');
 
-      const [confirmedEposSlots, setConfirmedEposSlots] = useState([]);
       const reverseOverwriteCursorRef = useRef(0);
 
       const [rosterStatus, setRosterStatus] = useState('SALE');
@@ -1626,7 +1644,6 @@
       const [commissionRailKey, setCommissionRailKey] = useState(0);
 
       const [activeMobilePage, setActiveMobilePage] = useState(0);
-      const NOTIFICATIONS_STORAGE_KEY = 'scifi_commissions_notifications_v1';
 
       const [notifications, setNotifications] = useState(() => {
         try {
@@ -1705,25 +1722,20 @@
         setNotifications((prev) => prev.filter((n) => n.id !== id));
       };
 
-      const PROFILE_STORAGE_KEY = 'scifi_commissions_crew_profile_v1';
-
-      const sanitizeDecimalInput = (raw) => {
-        const cleaned = String(raw || '').replace(',', '.').replace(/[^0-9.]/g, '');
-        const parts = cleaned.split('.');
-        if (parts.length > 2) {
-          return `${parts[0]}.${parts.slice(1).join('')}`;
-        }
-        return cleaned;
-      };
-
       const [profileData, setProfileData] = useState(() => {
         try {
+          const savedCrewId = localStorage.getItem(CREW_ID_STORAGE_KEY);
+          const hasSavedCrew = isValidCrewId(savedCrewId);
           const savedProfile = localStorage.getItem(PROFILE_STORAGE_KEY);
           if (savedProfile) {
             const parsed = JSON.parse(savedProfile);
             if (parsed && typeof parsed === 'object') {
               const rawRole = String(parsed.role || '').toUpperCase();
-              const validRole = ['FA', 'UPRANKER', 'CM'].includes(rawRole) ? rawRole : '';
+              const hasFirst = Boolean(String(parsed.firstName || '').trim());
+              const validRole =
+                hasSavedCrew && hasFirst && ['FA', 'UPRANKER', 'CM'].includes(rawRole)
+                  ? rawRole
+                  : '';
               const savedBijzonder = parsed.bijzonderPercent !== undefined ? String(parsed.bijzonderPercent) : '';
               return {
                 firstName: String(parsed.firstName || ''),
@@ -1768,36 +1780,46 @@
         return full || normalizeSixDigitCrewId(fallbackCrew);
       };
 
-      const isValidCrewId = (rawId) => {
-        const normalized = normalizeSixDigitCrewId(rawId);
-        return /^\d{6}$/.test(normalized) && normalized !== '000000';
-      };
 
-      const isValidRole = (rawRole) => ['FA', 'UPRANKER', 'CM'].includes(String(rawRole || '').toUpperCase());
-
-      const isProfileComplete = useMemo(() => {
-        return (
-          isValidCrewId(crewId) &&
-          Boolean(profileData.firstName.trim()) &&
-          isValidRole(profileData.role)
-        );
-      }, [crewId, profileData.firstName, profileData.role]);
-
-      const [isProfileLocked, setIsProfileLocked] = useState(() => {
-        const hasValidCrew = isValidCrewId(crewId);
-        const hasFirst = Boolean(String(profileData?.firstName || '').trim());
-        const hasRole = isValidRole(profileData?.role);
-        return !(hasValidCrew && hasFirst && hasRole);
+      const [adminPasswordDraft, setAdminPasswordDraft] = useState('');
+      const [isAdminUnlocked, setIsAdminUnlocked] = useState(() => {
+        return normalizeSixDigitCrewId(crewId) !== ADMIN_PROTECTED_CREW_ID;
       });
 
+      const isAdminPasswordRequired =
+        normalizeSixDigitCrewId(profileCrewDraft) === ADMIN_PROTECTED_CREW_ID;
+
+      const isAdminPasswordValid =
+        !isAdminPasswordRequired ||
+        isAdminUnlocked ||
+        adminPasswordDraft === ADMIN_ACCESS_PASSWORD;
+
+      const areDraftMandatoryFieldsFilled = useMemo(() => {
+        return (
+          isValidCrewId(profileCrewDraft) &&
+          Boolean(String(profileData.firstName || '').trim()) &&
+          isValidRole(profileData.role) &&
+          isAdminPasswordValid
+        );
+      }, [profileCrewDraft, profileData.firstName, profileData.role, isAdminPasswordValid]);
+
+      const [hasSavedValidProfile, setHasSavedValidProfile] = useState(() => {
+        return (
+          isValidCrewId(crewId) &&
+          Boolean(String(profileData?.firstName || '').trim()) &&
+          isValidRole(profileData?.role)
+        );
+      });
+
+      const [isProfileDirty, setIsProfileDirty] = useState(false);
+
+      const isProfileLocked = !hasSavedValidProfile || isProfileDirty;
+
       useEffect(() => {
-        if (isProfileComplete) {
-          setIsProfileLocked(false);
-        } else {
-          setIsProfileLocked(true);
+        if (!hasSavedValidProfile) {
           setActiveMobilePage(2);
         }
-      }, [isProfileComplete]);
+      }, [hasSavedValidProfile]);
 
       const [isFeedbackOpen, setIsFeedbackOpen] = useState(false);
       const [feedbackText, setFeedbackText] = useState('');
@@ -1824,18 +1846,29 @@
           setProfileSavedNotice(
             normalizedCrew === '000000'
               ? 'Crew ID cannot be 000000'
-              : 'Crew ID, First Name, and Role are mandatory'
+              : '6-digit Crew ID, First Name, and Role are mandatory'
           );
           return;
         }
 
+        if (
+          normalizedCrew === ADMIN_PROTECTED_CREW_ID &&
+          !isAdminUnlocked &&
+          adminPasswordDraft !== ADMIN_ACCESS_PASSWORD
+        ) {
+          setProfileSavedNotice('Valid Admin Access Password required for Crew ID 840802');
+          return;
+        }
+
         const cleanedBijzonder = sanitizeDecimalInput(profileData.bijzonderPercent);
+        const cleanedMonthlyBasicSalary = sanitizeDecimalInput(profileData.monthlyBasicSalary);
 
         const cleanedProfile = {
           firstName: trimmedFirst,
           lastName: profileData.lastName.trim(),
           role: trimmedRole,
           bijzonderPercent: cleanedBijzonder,
+          monthlyBasicSalary: cleanedMonthlyBasicSalary,
           baseCode: profileData.baseCode.replace(/[^a-zA-Z]/g, '').toUpperCase().slice(0, 3),
           email: profileData.email.trim()
         };
@@ -1855,7 +1888,11 @@
           }))
         );
 
-        setIsProfileLocked(false);
+        if (normalizedCrew === ADMIN_PROTECTED_CREW_ID) {
+          setIsAdminUnlocked(true);
+        }
+        setHasSavedValidProfile(true);
+        setIsProfileDirty(false);
         setProfileSavedNotice('Profile saved');
         setTimeout(() => setProfileSavedNotice(''), 2500);
       };
@@ -1872,7 +1909,6 @@
       const monthAbbreviations = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
       const formatMonth = (m) => monthAbbreviations[m - 1] || String(m).padStart(2, '0');
 
-      const ROSTER_STORAGE_KEY = 'scifi_commissions_roster_schedule_v1';
       const rosterPdfInputRef = useRef(null);
       const [isImportingRoster, setIsImportingRoster] = useState(false);
       const [rosterImportStatus, setRosterImportStatus] = useState('');
@@ -2026,7 +2062,6 @@
               setEpos2('');
               setEpos3('');
               setEpos4('');
-              setConfirmedEposSlots([]);
               reverseOverwriteCursorRef.current = 0;
             }
           }
@@ -2379,7 +2414,6 @@
 
         setRosterStatus('SALE');
         setEposSlotValue(chosenSlot, formattedVal);
-        setConfirmedEposSlots((prev) => (prev.includes(chosenSlot) ? prev : [...prev, chosenSlot]));
         setEposRailKey((k) => k + 1);
 
         setPendingScanPreview((prev) => {
@@ -2446,12 +2480,13 @@
       }, [rosterStatus, details, selectedSector1, selectedSector2, profileData.role, uprankerCmCapacity]);
 
       const bonusesCalculated = useMemo(() => {
-        let sum = 0;
-        if (bonusDisruption) sum += activeBonusRates.disruption;
-        if (bonusDayOff) sum += activeBonusRates.dayOffWork;
-        if (bonusNightStop) sum += activeBonusRates.nightStop;
-        return Math.round(sum * 100) / 100;
-      }, [bonusDisruption, bonusDayOff, bonusNightStop, activeBonusRates]);
+        if (bonusNoneSelected) return 0;
+        let total = 0;
+        if (bonusDisruption) total += activeBonusRates.disruption;
+        if (bonusDayOff) total += activeBonusRates.dayOffWork;
+        if (bonusNightStop) total += activeBonusRates.nightStop;
+        return Math.round(total * 100) / 100;
+      }, [bonusNoneSelected, bonusDisruption, bonusDayOff, bonusNightStop, activeBonusRates]);
 
       const todaysGrossTotal = useMemo(() => {
         const todayStr = toDateStr(new Date());
@@ -2868,7 +2903,6 @@
         setEpos2('');
         setEpos3('');
         setEpos4('');
-        setConfirmedEposSlots([]);
         reverseOverwriteCursorRef.current = 0;
         setPendingScanPreview(null);
         const scheduledForCurrent = rosterSchedule[entryDate];
@@ -3371,7 +3405,11 @@
                         </span>
                         <button
                           type="button"
-                          onClick={resetFormInputs}
+                          onClick={() => {
+			  resetFormInputs();
+ 			 setActiveMobilePage(1);
+			}}
+
                           className="flex items-center gap-1 px-2 py-0.5 rounded bg-red-500/15 border border-red-500/35 text-red-400 hover:bg-red-500/25 text-[10px] font-mono uppercase transition-colors"
                           title="Cancel edit"
                         >
@@ -4398,7 +4436,6 @@
                                 type="button"
                                 onClick={() => {
                                   box.setter('');
-                                  setConfirmedEposSlots((prev) => prev.filter((s) => s !== box.idx));
                                   const rem1 = box.idx === 1 ? '' : epos1;
                                   const rem2 = box.idx === 2 ? '' : epos2;
                                   const rem3 = box.idx === 3 ? '' : epos3;
@@ -4698,11 +4735,7 @@
               <div
                 className={`lg:col-span-8 flex flex-col gap-3 transition-opacity duration-200 ${activeMobilePage === 1 ? 'flex' : activeMobilePage >= 2 ? 'hidden' : 'hidden lg:flex'}`}
               >
-                <div className="flex items-center justify-between gap-2 mt-0.5 lg:mt-2 px-0.5 flex-wrap">
-                  <span className="text-[10px] font-mono uppercase text-[#00E5FF]/50">
-                    {stats.totalEntries} Sale Day{stats.totalEntries === 1 ? '' : 's'}
-                  </span>
-
+                <div className="flex items-center justify-end gap-2 mt-0.5 lg:mt-2 px-0.5 flex-wrap">
                   <div className="flex items-center gap-2 ml-auto">
                     <input
                       ref={csvInputRef}
@@ -4742,13 +4775,13 @@
                     className="absolute top-0 left-0 w-1 h-full rounded-l-xl bg-[#00E5FF] shadow-[0_0_10px_#00E5FF] pointer-events-none"
                   />
 
-                  <div className="grid grid-cols-3 items-center mb-2 gap-2">
-                    <h2 className="text-xs uppercase tracking-widest text-[#00E5FF]/70 font-semibold flex items-center justify-start">
+                  <div className="flex items-center justify-between mb-2 gap-2">
+                    <h2 className="text-xs uppercase tracking-widest text-[#00E5FF]/70 font-semibold flex items-center justify-start min-w-0">
                       <IconCalendar size={14} className="mr-2 shrink-0" />
                       <span className="truncate">Detailed Records</span>
                     </h2>
 
-                    <div className="flex items-center justify-center">
+                    <div className="flex items-center justify-end gap-2 shrink-0">
                       <div
                         data-no-page-swipe="true"
                         className="w-[78px] h-[38px] shrink-0"
@@ -4767,63 +4800,12 @@
                         />
                       </div>
                     </div>
-
-                    <div className="flex items-center justify-end min-w-0">
-                    {deletedToast && selectedMonthRecords.length === 0 ? (
-                      <div className="flex items-center gap-2.5 bg-[#030712]/90 border border-[#00E5FF]/40 px-3 py-1 rounded-lg shadow-[0_0_16px_rgba(0,229,255,0.2)]">
-                        <span className="text-[11px] font-mono text-[#00E5FF]/90">
-                          Record deleted (
-                          {deletedToast.record.dateStr && deletedToast.record.dateStr.includes('-')
-                            ? deletedToast.record.dateStr.split('-').slice(1).reverse().join('/')
-                            : deletedToast.record.dateStr}
-                          )
-                        </span>
-                        <button
-                          type="button"
-                          onClick={handleUndoDelete}
-                          className="flex items-center gap-1 px-2 py-0.5 rounded bg-[#00FF87]/15 border border-[#00FF87]/50 text-[#00FF87] hover:bg-[#00FF87]/25 text-[10px] font-mono font-bold uppercase tracking-wider transition-all shrink-0"
-                        >
-                          <IconRotateCcw size={11} /> Undo
-                        </button>
-                      </div>
-                    ) : (
-                      selectedMonthRecords.length > 0 && (
-                        <span className="text-[10px] font-mono text-[#00E5FF]/40 uppercase truncate">
-                          Tap duty to edit
-                        </span>
-                      )
-                    )}
-                    </div>
                   </div>
 
                   <div
                     ref={tableScrollRef}
                     className="relative overflow-x-auto overflow-y-auto h-[242px] overscroll-contain pr-0.5 sm:pr-1"
                   >
-                    {deletedToast && selectedMonthRecords.length > 0 && (
-                      <div
-                        style={{
-                          top: `${deletedToast.floatingTop}px`,
-                          transform: 'translate(-50%, -50%)'
-                        }}
-                        className="fixed sm:absolute left-1/2 z-30 flex items-center gap-2.5 bg-[#0F172A]/95 backdrop-blur-md border border-[#00E5FF]/50 px-3 py-1.5 rounded-xl shadow-[0_0_20px_rgba(0,229,255,0.28)] whitespace-nowrap"
-                      >
-                        <span className="text-[11px] font-mono text-[#00E5FF]/90">
-                          Record deleted (Day {deletedToast.record.dateStr?.split('-')[2] || deletedToast.record.dateStr})
-                        </span>
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleUndoDelete();
-                          }}
-                          className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#00FF87]/15 border border-[#00FF87]/50 text-[#00FF87] hover:bg-[#00FF87]/25 text-[11px] font-mono font-bold uppercase tracking-wider transition-all shrink-0"
-                        >
-                          <IconRotateCcw size={12} /> Undo
-                        </button>
-                      </div>
-                    )}
-
                     {selectedMonthRecords.length === 0 ? (
                       <div className="h-full flex flex-col items-center justify-center text-[#00E5FF]/30">
                         <IconActivity size={28} className="mb-2 opacity-50" />
@@ -4973,19 +4955,28 @@
                       </table>
                     )}
                   </div>
-                </div>
 
-                <div className="panel-bg rounded-xl px-4 py-3 relative overflow-hidden">
-                  <div
-                    aria-hidden="true"
-                    className="absolute top-0 left-0 w-1 h-full rounded-l-xl bg-[#FF6A00] shadow-[0_0_10px_#FF6A00] pointer-events-none"
-                  />
-                  <HorizontalNetProgress
-                    color="#FF6A00"
-                    currentNet={stats.totalNet}
-                    monthlyTarget={monthlyTarget}
-                    onTargetChange={setMonthlyTarget}
-                  />
+                  {deletedToast && (
+                    <div className="mt-2.5 pt-2 border-t border-[#00E5FF]/20 flex items-center justify-between gap-2.5 bg-[#030712]/90 backdrop-blur-md border border-[#00E5FF]/40 px-3 py-1.5 rounded-xl shadow-[0_0_16px_rgba(0,229,255,0.2)]">
+                      <span className="text-[11px] font-mono text-[#00E5FF]/90 truncate">
+                        Record deleted (
+                        {deletedToast.record.dateStr && deletedToast.record.dateStr.includes('-')
+                          ? deletedToast.record.dateStr.split('-').slice(1).reverse().join('/')
+                          : deletedToast.record.dateStr}
+                        )
+                      </span>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleUndoDelete();
+                        }}
+                        className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#00FF87]/15 border border-[#00FF87]/50 text-[#00FF87] hover:bg-[#00FF87]/25 text-[11px] font-mono font-bold uppercase tracking-wider transition-all shrink-0"
+                      >
+                        <IconRotateCcw size={12} /> Undo
+                      </button>
+                    </div>
+                  )}
                 </div>
 
                 {/* FULL-WIDTH TODAY'S GROSS TOTAL (GREEN) + GRID OF MONTHLY TOTALS & DAILY AVERAGES */}
@@ -5150,28 +5141,68 @@
 
                     <form onSubmit={handleSaveProfile} className="flex flex-col gap-2 text-xs font-mono">
                       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
-                        <div className="bg-[#030712]/50 border border-[#00E5FF]/25 rounded-lg p-2 flex flex-col gap-0.5">
-                          <label
-                            htmlFor="profile-crew-id"
-                            className="text-[10px] text-[#00E5FF] uppercase tracking-wider font-semibold"
-                          >
-                            Crew ID <span className="text-[#FF6A00]">*</span>
-                          </label>
-                          <input
-                            id="profile-crew-id"
-                            type="text"
-                            inputMode="numeric"
-                            maxLength={6}
-                            required
-                            value={profileCrewDraft}
-                            onChange={(e) => {
-                              const digits = e.target.value.replace(/\D/g, '').slice(0, 6);
-                              setProfileCrewDraft(digits);
-                              if (profileSavedNotice) setProfileSavedNotice('');
-                            }}
-                            placeholder="Enter Crew ID"
-                            className="h-[30px] bg-[#0F172A] border border-[#00E5FF]/35 focus:border-[#00E5FF] rounded-md px-2.5 text-sm font-bold font-numbers text-[#00E5FF] outline-none input-clean"
-                          />
+                        <div className="bg-[#030712]/50 border border-[#00E5FF]/25 rounded-lg p-2 flex flex-col gap-1.5">
+                          <div className="flex flex-col gap-0.5">
+                            <label
+                              htmlFor="profile-crew-id"
+                              className="text-[10px] text-[#00E5FF] uppercase tracking-wider font-semibold"
+                            >
+                              Crew ID (6 digits) <span className="text-[#FF6A00]">*</span>
+                            </label>
+                            <input
+                              id="profile-crew-id"
+                              type="text"
+                              inputMode="numeric"
+                              maxLength={6}
+                              required
+                              value={profileCrewDraft}
+                              onChange={(e) => {
+                                const digits = e.target.value.replace(/\D/g, '').slice(0, 6);
+                                setProfileCrewDraft(digits);
+                                if (digits === ADMIN_PROTECTED_CREW_ID) {
+                                  if (crewId !== ADMIN_PROTECTED_CREW_ID || !hasSavedValidProfile) {
+                                    setIsAdminUnlocked(false);
+                                    setAdminPasswordDraft('');
+                                  }
+                                } else {
+                                  setIsAdminUnlocked(true);
+                                  setAdminPasswordDraft('');
+                                }
+                                setIsProfileDirty(true);
+                                if (profileSavedNotice) setProfileSavedNotice('');
+                              }}
+                              placeholder="6-digit Crew ID"
+                              className="h-[30px] bg-[#0F172A] border border-[#00E5FF]/35 focus:border-[#00E5FF] rounded-md px-2.5 text-sm font-bold font-numbers text-[#00E5FF] outline-none input-clean"
+                            />
+                          </div>
+
+                          {isAdminPasswordRequired && !isAdminUnlocked && (
+                            <div className="flex flex-col gap-0.5 pt-1 border-t border-[#FF6A00]/25">
+                              <label
+                                htmlFor="profile-admin-password"
+                                className="text-[10px] text-[#FF6A00] uppercase tracking-wider font-semibold"
+                              >
+                                Admin Access Password <span className="text-[#FF6A00]">*</span>
+                              </label>
+                              <input
+                                id="profile-admin-password"
+                                type="password"
+                                inputMode="numeric"
+                                maxLength={6}
+                                value={adminPasswordDraft}
+                                onChange={(e) => {
+                                  const nextPass = e.target.value.replace(/\D/g, '').slice(0, 6);
+                                  setAdminPasswordDraft(nextPass);
+                                  if (nextPass === ADMIN_ACCESS_PASSWORD) {
+                                    setIsAdminUnlocked(true);
+                                  }
+                                  if (profileSavedNotice) setProfileSavedNotice('');
+                                }}
+                                placeholder="Enter admin password"
+                                className="h-[30px] bg-[#0F172A] border border-[#FF6A00]/45 focus:border-[#FF6A00] rounded-md px-2.5 text-sm font-bold font-numbers text-[#FF6A00] outline-none input-clean"
+                              />
+                            </div>
+                          )}
                         </div>
 
                         <div className="bg-[#030712]/50 border border-[#00E5FF]/25 rounded-lg p-2 grid grid-cols-2 gap-2">
@@ -5189,6 +5220,7 @@
                               value={profileData.firstName}
                               onChange={(e) => {
                                 setProfileData((prev) => ({ ...prev, firstName: e.target.value }));
+                                setIsProfileDirty(true);
                                 if (profileSavedNotice) setProfileSavedNotice('');
                               }}
                               placeholder="First name"
@@ -5209,6 +5241,7 @@
                               value={profileData.lastName}
                               onChange={(e) => {
                                 setProfileData((prev) => ({ ...prev, lastName: e.target.value }));
+                                setIsProfileDirty(true);
                                 if (profileSavedNotice) setProfileSavedNotice('');
                               }}
                               placeholder="Last name"
@@ -5230,6 +5263,7 @@
                             value={profileData.role}
                             onChange={(e) => {
                               setProfileData((prev) => ({ ...prev, role: e.target.value }));
+                              setIsProfileDirty(true);
                               if (profileSavedNotice) setProfileSavedNotice('');
                             }}
                             className="w-full h-[30px] bg-[#0F172A] border border-[#00E5FF]/35 focus:border-[#00E5FF] rounded-md px-2.5 text-sm text-white outline-none"
@@ -5259,6 +5293,7 @@
                               onChange={(e) => {
                                 const cleaned = sanitizeDecimalInput(e.target.value);
                                 setProfileData((prev) => ({ ...prev, bijzonderPercent: cleaned }));
+                                setIsProfileDirty(true);
                                 if (profileSavedNotice) setProfileSavedNotice('');
                               }}
                               placeholder="on the top right of your payslip"
@@ -5285,10 +5320,13 @@
                             onChange={(e) => {
                               const cleaned = e.target.value.replace(/[^a-zA-Z]/g, '').toUpperCase().slice(0, 3);
                               setProfileData((prev) => ({ ...prev, baseCode: cleaned }));
+                              setIsProfileDirty(true);
                               if (profileSavedNotice) setProfileSavedNotice('');
                             }}
                             placeholder="Your 3-letter base code"
-                            className="h-[30px] bg-[#0F172A] border border-[#00E5FF]/20 focus:border-[#00E5FF] rounded-md px-2.5 text-sm text-white uppercase outline-none"
+                            className={`h-[30px] bg-[#0F172A] border border-[#00E5FF]/20 focus:border-[#00E5FF] rounded-md px-2.5 text-sm text-white outline-none ${
+                              profileData.baseCode ? 'uppercase' : 'normal-case'
+                            }`}
                           />
                         </div>
 
@@ -5305,6 +5343,7 @@
                             value={profileData.email}
                             onChange={(e) => {
                               setProfileData((prev) => ({ ...prev, email: e.target.value }));
+                              setIsProfileDirty(true);
                               if (profileSavedNotice) setProfileSavedNotice('');
                             }}
                             placeholder="crew@example.com"
@@ -5322,12 +5361,14 @@
                           </span>
                         )}
 
-                        <button
-                          type="submit"
-                          className="ml-auto px-4 py-1.5 rounded-lg bg-[#00FF87]/15 hover:bg-[#00FF87]/25 border border-[#00FF87]/50 text-[#00FF87] text-[11px] font-mono font-bold uppercase tracking-wider transition-all"
-                        >
-                          Save Profile
-                        </button>
+                        {areDraftMandatoryFieldsFilled && (!hasSavedValidProfile || isProfileDirty) && (
+                          <button
+                            type="submit"
+                            className="ml-auto px-4 py-1.5 rounded-lg bg-[#00FF87]/15 hover:bg-[#00FF87]/25 border border-[#00FF87]/50 text-[#00FF87] text-[11px] font-mono font-bold uppercase tracking-wider transition-all"
+                          >
+                            Save Profile
+                          </button>
+                        )}
                       </div>
                     </form>
                   </div>
@@ -5335,10 +5376,10 @@
                   <div className="panel-bg rounded-xl p-2.5 sm:p-3 relative overflow-hidden">
                     <div
                       aria-hidden="true"
-                      className="absolute top-0 left-0 w-1 h-full rounded-l-xl bg-[#00FF87] shadow-[0_0_10px_#00FF87] pointer-events-none"
+                      className="absolute top-0 left-0 w-1 h-full rounded-l-xl bg-[#C084FC] shadow-[0_0_10px_#C084FC] pointer-events-none"
                     />
                     <div className="flex items-center justify-between gap-2 mb-1.5">
-                      <span className="text-xs font-mono uppercase tracking-widest text-[#00FF87] font-semibold">
+                      <span className="text-xs font-mono uppercase tracking-widest text-[#C084FC] font-semibold">
                         Monthly Roster Import (PDF)
                       </span>
                       <span className="text-[10px] font-mono text-[#00E5FF]/70 uppercase">
@@ -5359,17 +5400,15 @@
                         className="hidden"
                       />
 
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          disabled={isImportingRoster}
-                          onClick={() => rosterPdfInputRef.current?.click()}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#00FF87]/15 hover:bg-[#00FF87]/25 border border-[#00FF87]/50 text-[#00FF87] text-[10px] font-mono font-bold uppercase tracking-wider transition-all disabled:opacity-40"
-                        >
-                          <IconUpload size={12} />
-                          <span>{isImportingRoster ? 'Importing PDF...' : 'Import Roster PDF'}</span>
-                        </button>
+                      <div className="flex items-center gap-2 min-w-0">
+                        {rosterImportStatus && (
+                          <span className="text-[10px] font-mono text-[#00E5FF] truncate">
+                            {rosterImportStatus}
+                          </span>
+                        )}
+                      </div>
 
+                      <div className="flex items-center gap-2 ml-auto shrink-0">
                         {Object.keys(rosterSchedule).length > 0 && (
                           <button
                             type="button"
@@ -5380,93 +5419,105 @@
                             <span>Clear</span>
                           </button>
                         )}
-                      </div>
 
-                      {rosterImportStatus && (
-                        <span className="text-[10px] font-mono text-[#00E5FF]">
-                          {rosterImportStatus}
-                        </span>
-                      )}
+                        <button
+                          type="button"
+                          disabled={isImportingRoster}
+                          onClick={() => rosterPdfInputRef.current?.click()}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#C084FC]/15 hover:bg-[#C084FC]/25 border border-[#C084FC]/60 text-[#C084FC] shadow-[0_0_12px_rgba(192,132,252,0.3)] hover:shadow-[0_0_16px_rgba(192,132,252,0.5)] text-[10px] font-mono font-bold uppercase tracking-wider transition-all disabled:opacity-40"
+                        >
+                          <IconUpload size={12} />
+                          <span>{isImportingRoster ? 'Importing PDF...' : 'Import Roster PDF'}</span>
+                        </button>
+                      </div>
                     </div>
                   </div>
                 </div>
               )}
 
-              {activeMobilePage === 3 && (
-                <div className="lg:col-span-12 flex flex-col gap-3">
-                  <div className="panel-bg rounded-xl p-4 sm:p-5 relative overflow-hidden">
-                    <div
-                      aria-hidden="true"
-                      className="absolute top-0 left-0 w-1 h-full rounded-l-xl bg-[#00E5FF] shadow-[0_0_10px_#00E5FF] pointer-events-none"
-                    />
-                    <div className="flex items-center justify-between gap-2 mb-3">
-                      <div className="flex items-center gap-2">
-                        <IconNavBell size={16} className="text-[#00E5FF]" />
-                        <span className="text-xs font-mono uppercase tracking-widest text-[#00E5FF] font-semibold">
-                          Updates &amp; Notifications
-                        </span>
-                      </div>
-                      <span className="text-[10px] font-mono uppercase text-[#00E5FF]/70">
-                        {unreadNotificationsCount} Unread
-                      </span>
-                    </div>
+              {activeMobilePage === 3 && (() => {
+                const unreadNotifications = notifications.filter((n) => !n.read);
+                const readNotifications = notifications.filter((n) => n.read);
 
+                const formatNotifDate = (ts) => {
+                  const dt = ts ? new Date(ts) : new Date();
+                  return `${String(dt.getDate()).padStart(2, '0')} ${
+                    monthAbbreviations[dt.getMonth()] || ''
+                  } ${dt.getFullYear()}`;
+                };
+
+                return (
+                  <div className="lg:col-span-12 flex flex-col gap-3">
                     {isNotificationSenderAllowed && (
-                      <form
-                        onSubmit={handlePublishNotification}
-                        className="mb-4 p-3 rounded-xl bg-[#030712]/65 border border-[#00E5FF]/25 flex flex-col gap-2"
-                      >
-                        <div className="flex items-center justify-between">
-                          <span className="text-[10px] font-mono uppercase tracking-wider text-[#00FF87] font-semibold">
-                            Broadcast Update (ID 840802)
-                          </span>
-                        </div>
-                        <input
-                          type="text"
-                          value={notifTitleDraft}
-                          onChange={(e) => setNotifTitleDraft(e.target.value)}
-                          placeholder="Update title (e.g. Roster & Rates Update)"
-                          className="h-[34px] bg-[#0F172A] border border-[#00E5FF]/25 focus:border-[#00E5FF] rounded-lg px-2.5 text-xs font-mono text-white outline-none"
+                      <div className="panel-bg rounded-xl p-4 sm:p-5 relative overflow-hidden">
+                        <div
+                          aria-hidden="true"
+                          className="absolute top-0 left-0 w-1 h-full rounded-l-xl bg-[#00FF87] shadow-[0_0_10px_#00FF87] pointer-events-none"
                         />
-                        <textarea
-                          rows={2}
-                          value={notifBodyDraft}
-                          onChange={(e) => setNotifBodyDraft(e.target.value)}
-                          placeholder="Write update message for crew..."
-                          className="bg-[#0F172A] border border-[#00E5FF]/25 focus:border-[#00E5FF] rounded-lg p-2.5 text-xs font-mono text-white outline-none resize-none"
-                        />
-                        <div className="flex justify-end">
-                          <button
-                            type="submit"
-                            disabled={!notifBodyDraft.trim()}
-                            className="px-3.5 py-1.5 rounded-lg bg-[#00FF87]/15 hover:bg-[#00FF87]/25 border border-[#00FF87]/50 text-[#00FF87] text-[10px] font-mono font-bold uppercase tracking-wider transition-all disabled:opacity-35"
-                          >
-                            Post Update
-                          </button>
-                        </div>
-                      </form>
+                        <form
+                          onSubmit={handlePublishNotification}
+                          className="p-3 rounded-xl bg-[#030712]/65 border border-[#00E5FF]/25 flex flex-col gap-2"
+                        >
+                          <div className="flex items-center justify-between">
+                            <span className="text-[10px] font-mono uppercase tracking-wider text-[#00FF87] font-semibold">
+                              Broadcast Update (ID 840802)
+                            </span>
+                          </div>
+                          <input
+                            type="text"
+                            value={notifTitleDraft}
+                            onChange={(e) => setNotifTitleDraft(e.target.value)}
+                            placeholder="Update title (e.g. Roster & Rates Update)"
+                            className="h-[34px] bg-[#0F172A] border border-[#00E5FF]/25 focus:border-[#00E5FF] rounded-lg px-2.5 text-xs font-mono text-white outline-none"
+                          />
+                          <textarea
+                            rows={2}
+                            value={notifBodyDraft}
+                            onChange={(e) => setNotifBodyDraft(e.target.value)}
+                            placeholder="Write update message for crew..."
+                            className="bg-[#0F172A] border border-[#00E5FF]/25 focus:border-[#00E5FF] rounded-lg p-2.5 text-xs font-mono text-white outline-none resize-none"
+                          />
+                          <div className="flex justify-end">
+                            <button
+                              type="submit"
+                              disabled={!notifBodyDraft.trim()}
+                              className="px-3.5 py-1.5 rounded-lg bg-[#00FF87]/15 hover:bg-[#00FF87]/25 border border-[#00FF87]/50 text-[#00FF87] text-[10px] font-mono font-bold uppercase tracking-wider transition-all disabled:opacity-35"
+                            >
+                              Post Update
+                            </button>
+                          </div>
+                        </form>
+                      </div>
                     )}
 
-                    <div className="flex flex-col gap-2.5">
-                      {notifications.length === 0 ? (
-                        <div className="py-8 text-center text-xs font-mono text-[#00E5FF]/40 uppercase">
-                          No updates yet
+                    {/* UNREAD NOTIFICATIONS CARD (YELLOW CUES) */}
+                    <div className="panel-bg rounded-xl p-4 sm:p-5 relative overflow-hidden border border-[#FBBF24]/25">
+                      <div
+                        aria-hidden="true"
+                        className="absolute top-0 left-0 w-1 h-full rounded-l-xl bg-[#FBBF24] shadow-[0_0_10px_#FBBF24] pointer-events-none"
+                      />
+                      <div className="flex items-center justify-between gap-2 mb-3">
+                        <div className="flex items-center gap-2">
+                          <IconNavBell size={16} className="text-[#FBBF24]" />
+                          <span className="text-xs font-mono uppercase tracking-widest text-[#FBBF24] text-glow-yellow font-semibold">
+                            Unread Updates
+                          </span>
                         </div>
-                      ) : (
-                        notifications.map((item) => {
-                          const dt = item.timestamp ? new Date(item.timestamp) : new Date();
-                          const dateLabel = `${String(dt.getDate()).padStart(2, '0')} ${
-                            monthAbbreviations[dt.getMonth()] || ''
-                          } ${dt.getFullYear()}`;
+                        <span className="text-[10px] font-mono uppercase text-[#FBBF24]/80">
+                          {unreadNotifications.length} Unread
+                        </span>
+                      </div>
 
-                          return (
+                      <div className="flex flex-col gap-2.5">
+                        {unreadNotifications.length === 0 ? (
+                          <div className="py-5 text-center text-xs font-mono text-[#FBBF24]/45 uppercase">
+                            No unread updates
+                          </div>
+                        ) : (
+                          unreadNotifications.map((item) => (
                             <div
                               key={item.id}
-                              className={`p-3 rounded-xl border transition-all flex flex-col gap-2 ${
-                                item.read
-                                  ? 'bg-[#030712]/40 border-[#00E5FF]/15 opacity-80'
-                                  : 'bg-[#030712]/75 border-[#00E5FF]/40 shadow-[0_0_14px_rgba(0,229,255,0.12)]'
-                              }`}
+                              className="p-3 rounded-xl border transition-all flex flex-col gap-2 bg-[#030712]/75 border-[#FBBF24]/40 shadow-[0_0_14px_rgba(251,191,36,0.14)]"
                             >
                               <div className="flex items-start justify-between gap-2">
                                 <div className="flex flex-col gap-0.5 min-w-0">
@@ -5474,28 +5525,24 @@
                                     <span className="text-xs font-mono font-bold text-white">
                                       {item.title}
                                     </span>
-                                    {!item.read && (
-                                      <span className="px-1.5 py-0.5 rounded bg-[#00FF87]/15 border border-[#00FF87]/40 text-[#00FF87] text-[9px] font-mono uppercase font-bold">
-                                        New
-                                      </span>
-                                    )}
+                                    <span className="px-1.5 py-0.5 rounded bg-[#FBBF24]/15 border border-[#FBBF24]/45 text-[#FBBF24] text-[9px] font-mono uppercase font-bold">
+                                      New
+                                    </span>
                                   </div>
-                                  <span className="text-[10px] font-mono text-[#00E5FF]/60">
-                                    {dateLabel}
+                                  <span className="text-[10px] font-mono text-[#FBBF24]/70">
+                                    {formatNotifDate(item.timestamp)}
                                   </span>
                                 </div>
 
                                 <div className="flex items-center gap-1.5 shrink-0">
-                                  {!item.read && (
-                                    <button
-                                      type="button"
-                                      onClick={() => handleAcknowledgeNotification(item.id)}
-                                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#00FF87]/15 hover:bg-[#00FF87]/25 border border-[#00FF87]/50 text-[#00FF87] text-[10px] font-mono font-bold uppercase tracking-wider transition-all"
-                                    >
-                                      <IconCheck size={11} />
-                                      <span>OK</span>
-                                    </button>
-                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => handleAcknowledgeNotification(item.id)}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#FBBF24]/15 hover:bg-[#FBBF24]/25 border border-[#FBBF24]/55 text-[#FBBF24] text-[10px] font-mono font-bold uppercase tracking-wider transition-all"
+                                  >
+                                    <IconCheck size={11} />
+                                    <span>OK</span>
+                                  </button>
                                   {isNotificationSenderAllowed && (
                                     <button
                                       type="button"
@@ -5513,19 +5560,88 @@
                                 {item.message}
                               </p>
                             </div>
-                          );
-                        })
-                      )}
+                          ))
+                        )}
+                      </div>
+                    </div>
+
+                    {/* READ NOTIFICATIONS CARD (LIGHT BLUE CUES) */}
+                    <div className="panel-bg rounded-xl p-4 sm:p-5 relative overflow-hidden">
+                      <div
+                        aria-hidden="true"
+                        className="absolute top-0 left-0 w-1 h-full rounded-l-xl bg-[#00E5FF] shadow-[0_0_10px_#00E5FF] pointer-events-none"
+                      />
+                      <div className="flex items-center justify-between gap-2 mb-3">
+                        <div className="flex items-center gap-2">
+                          <IconNavBell size={16} className="text-[#00E5FF]" />
+                          <span className="text-xs font-mono uppercase tracking-widest text-[#00E5FF] font-semibold">
+                            Read Updates
+                          </span>
+                        </div>
+                        <span className="text-[10px] font-mono uppercase text-[#00E5FF]/70">
+                          {readNotifications.length} Read
+                        </span>
+                      </div>
+
+                      <div className="flex flex-col gap-2.5">
+                        {readNotifications.length === 0 ? (
+                          <div className="py-5 text-center text-xs font-mono text-[#00E5FF]/40 uppercase">
+                            No read updates yet
+                          </div>
+                        ) : (
+                          readNotifications.map((item) => (
+                            <div
+                              key={item.id}
+                              className="p-3 rounded-xl border transition-all flex flex-col gap-2 bg-[#030712]/40 border-[#00E5FF]/15 opacity-85"
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="flex flex-col gap-0.5 min-w-0">
+                                  <span className="text-xs font-mono font-bold text-white">
+                                    {item.title}
+                                  </span>
+                                  <span className="text-[10px] font-mono text-[#00E5FF]/60">
+                                    {formatNotifDate(item.timestamp)}
+                                  </span>
+                                </div>
+
+                                {isNotificationSenderAllowed && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteNotification(item.id)}
+                                    className="p-1.5 rounded-lg bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 text-red-400 transition-all shrink-0"
+                                    title="Delete update"
+                                  >
+                                    <IconTrash size={11} />
+                                  </button>
+                                )}
+                              </div>
+
+                              <p className="text-xs font-mono text-gray-200 leading-relaxed whitespace-pre-line">
+                                {item.message}
+                              </p>
+                            </div>
+                          ))
+                        )}
+                      </div>
                     </div>
                   </div>
-                </div>
-              )}
+                );
+              })()}
             </div>
           </div>
 
           {isFeedbackOpen && (
-            <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-              <div className="w-full max-w-md bg-[#0F172A] border border-[#00E5FF]/35 rounded-2xl p-4 sm:p-5 shadow-[0_0_30px_rgba(0,229,255,0.2)] flex flex-col gap-3">
+            <div
+              onClick={() => setIsFeedbackOpen(false)}
+              role="dialog"
+              aria-modal="true"
+              aria-label="Send Feedback"
+              className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+            >
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="w-full max-w-md bg-[#0F172A] border border-[#00E5FF]/35 rounded-2xl p-4 sm:p-5 shadow-[0_0_30px_rgba(0,229,255,0.2)] flex flex-col gap-3"
+              >
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-mono uppercase tracking-widest text-[#00E5FF] font-semibold">
                     Send Feedback
@@ -5550,11 +5666,11 @@
                 </div>
 
                 <textarea
-                  rows={4}
+                  rows={11}
                   value={feedbackText}
                   onChange={(e) => setFeedbackText(e.target.value)}
-                  placeholder="Write your feedback, suggestion, or issue..."
-                  className="w-full bg-[#030712]/70 border border-[#00E5FF]/25 focus:border-[#00E5FF] rounded-xl p-3 text-xs font-mono text-white outline-none resize-none"
+                  placeholder="Write your feedback, bug report, or feature request..."
+                  className="w-full min-h-[168px] bg-[#030712]/70 border border-[#00E5FF]/25 focus:border-[#00E5FF] rounded-xl p-3 text-xs font-mono text-white outline-none resize-y"
                   autoFocus
                 />
 
