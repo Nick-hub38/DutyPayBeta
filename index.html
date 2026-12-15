@@ -157,7 +157,7 @@
     }
   </style>
 </head>
-<body class="bg-[#030712] text-white">
+<body>
   <div id="root"></div>
 
   <script type="text/babel">
@@ -339,6 +339,115 @@
         <path d="M13.73 21a2 2 0 0 1-3.46 0" />
       </svg>
     );
+
+    const IconNavTransit = ({ size = 16, className = '' }) => (
+      <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}>
+        <rect x="4" y="3" width="16" height="14" rx="2" />
+        <path d="M4 11h16" />
+        <path d="M8 21l2-4" />
+        <path d="M16 21l-2-4" />
+        <circle cx="8.5" cy="14.5" r="1" />
+        <circle cx="15.5" cy="14.5" r="1" />
+      </svg>
+    );
+
+    const parseTimeToMinutes = (rawTime) => {
+      if (!rawTime) return null;
+      const m = String(rawTime).trim().match(/\b([01]?\d|2[0-3]):([0-5]\d)\b/);
+      if (!m) return null;
+      return Number(m[1]) * 60 + Number(m[2]);
+    };
+
+    const isPeakCommuteTime = (dateStr, timeMinutes) => {
+      if (!dateStr || timeMinutes === null || Number.isNaN(timeMinutes)) return false;
+      const parts = dateStr.split('-').map(Number);
+      if (parts.length !== 3 || parts.some(Number.isNaN)) return false;
+      const dt = new Date(parts[0], parts[1] - 1, parts[2]);
+      const dayOfWeek = dt.getDay(); // 0 = Sun, 1..5 = Mon..Fri, 6 = Sat
+      if (dayOfWeek === 0 || dayOfWeek === 6) return false;
+      const inMorningPeak = timeMinutes >= 6 * 60 + 30 && timeMinutes <= 9 * 60; // 06:30 - 09:00
+      const inEveningPeak = timeMinutes >= 16 * 60 && timeMinutes <= 18 * 60 + 30; // 16:00 - 18:30
+      return inMorningPeak || inEveningPeak;
+    };
+
+    const parseCommuteDaysFromRosterText = (rawText) => {
+      if (!rawText || typeof rawText !== 'string') return {};
+      const lines = rawText
+        .replace(/\r/g, '\n')
+        .split('\n')
+        .map((l) => l.trim())
+        .filter(Boolean);
+
+      const dayLineRegex = /^(?:(?:MON|TUE|WED|THU|FRI|SAT|SUN)\s+)?(0?[1-9]|[12]\d|3[01])\/(0?[1-9]|1[0-2])\/(20\d{2})\b|\b(0?[1-9]|[12]\d|3[01])\/(0?[1-9]|1[0-2])\/(20\d{2})\s+(?:MON|TUE|WED|THU|FRI|SAT|SUN)\b/i;
+
+      const buckets = {};
+      let currentKey = null;
+
+      lines.forEach((line) => {
+        if (/^Personal Crew Schedule Report/i.test(line) || /^Generated on\b/i.test(line) || /^Page \d+ of \d+/i.test(line)) {
+          return;
+        }
+        const m = line.match(dayLineRegex);
+        if (m) {
+          const dStr = m[1] || m[4];
+          const mStr = m[2] || m[5];
+          const yStr = m[3] || m[6];
+          const dateStr = `${yStr}-${String(Number(mStr)).padStart(2, '0')}-${String(Number(dStr)).padStart(2, '0')}`;
+          currentKey = dateStr;
+          if (!buckets[dateStr]) buckets[dateStr] = [];
+          buckets[dateStr].push(line);
+        } else if (currentKey) {
+          buckets[currentKey].push(line);
+        }
+      });
+
+      const result = {};
+      Object.entries(buckets).forEach(([dateStr, dayLines]) => {
+        const block = dayLines.join(' ');
+        const upper = block.toUpperCase();
+
+        const isNonCommuteCode = /\b(D\/O|WFLY|LVE|CSBE)\b/.test(upper);
+        const hasFlightDuty = /\b(?:EJU|U2|EZY|EZS|DS|EC|KL|HV|TR)\s*\d{2,4}\b/.test(upper);
+        const hasAirportDuty = /\bCMU\b/.test(upper);
+
+        if (isNonCommuteCode && !hasFlightDuty && !hasAirportDuty) {
+          return;
+        }
+        if (!hasFlightDuty && !hasAirportDuty) {
+          return;
+        }
+
+        const timeTokens = [...block.matchAll(/\b([01]?\d|2[0-3]):([0-5]\d)\b/g)].map((tm) => tm[0]);
+        let timeInStr = timeTokens[0] || '';
+        let timeOutStr = '';
+
+        if (hasAirportDuty && !hasFlightDuty) {
+          // e.g. CMU 08:00-17:00
+          const rangeMatch = block.match(/\b([01]?\d|2[0-3]:[0-5]\d)\s*[-–]\s*([01]?\d|2[0-3]:[0-5]\d)\b/);
+          if (rangeMatch) {
+            timeInStr = rangeMatch[1];
+            timeOutStr = rangeMatch[2];
+          } else if (timeTokens.length >= 2) {
+            timeInStr = timeTokens[0];
+            timeOutStr = timeTokens[timeTokens.length - 1];
+          }
+        } else if (timeTokens.length >= 2) {
+          // Report time is first HH:MM; Debrief time is final standalone HH:MM
+          timeInStr = timeTokens[0];
+          timeOutStr = timeTokens[timeTokens.length - 1];
+        }
+
+        const dutyType = hasFlightDuty ? 'FLIGHT' : 'CMU';
+        result[dateStr] = {
+          dateStr,
+          dutyType,
+          timeIn: timeInStr,
+          timeOut: timeOutStr
+        };
+      });
+
+      return result;
+    };
 
     const CardNeonRail = ({ color, glowShadow, active = false, triggerKey = 0 }) => {
       const [phase, setPhase] = useState('idle');
@@ -1257,6 +1366,20 @@
         setIsDragging(true);
       };
 
+      const handleMoveRef = useRef(null);
+      handleMoveRef.current = (e) => {
+        if (!isDragging) return;
+        if (e.cancelable) e.preventDefault();
+        const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+        const deltaY = startY.current - clientY;
+        const stepHeight = 14;
+        const valueChange = Math.round(deltaY / stepHeight);
+        const newVal = Math.min(max, Math.max(min, startVal.current + valueChange));
+        if (newVal !== value) {
+          onChange(newVal);
+        }
+      };
+
       useEffect(() => {
         const el = wheelBoxRef.current;
         if (!el) return;
@@ -1269,44 +1392,24 @@
         };
         el.addEventListener('touchstart', onNativeTouchStart, { passive: false });
         return () => el.removeEventListener('touchstart', onNativeTouchStart);
-      }, [value]);
-
-      const handleMove = (e) => {
-        if (!isDragging) return;
-        if (e.cancelable) e.preventDefault();
-        const clientY = e.touches ? e.touches[0].clientY : e.clientY;
-        const deltaY = startY.current - clientY;
-        const stepHeight = 14;
-        const valueChange = Math.round(deltaY / stepHeight);
-        let newVal = startVal.current + valueChange;
-        if (newVal < min) newVal = min;
-        if (newVal > max) newVal = max;
-        if (newVal !== value) {
-          onChange(newVal);
-        }
-      };
-
-      const handleEnd = () => {
-        setIsDragging(false);
-      };
+      }, [value, magnifierSide]);
 
       useEffect(() => {
-        if (isDragging) {
-          updateMagnifierCoords();
-          const onMove = (e) => handleMove(e);
-          const onEnd = () => handleEnd();
-          window.addEventListener('mousemove', onMove);
-          window.addEventListener('mouseup', onEnd);
-          window.addEventListener('touchmove', onMove, { passive: false });
-          window.addEventListener('touchend', onEnd);
-          return () => {
-            window.removeEventListener('mousemove', onMove);
-            window.removeEventListener('mouseup', onEnd);
-            window.removeEventListener('touchmove', onMove);
-            window.removeEventListener('touchend', onEnd);
-          };
-        }
-      }, [isDragging, value]);
+        if (!isDragging) return;
+        updateMagnifierCoords();
+        const onMove = (e) => handleMoveRef.current?.(e);
+        const onEnd = () => setIsDragging(false);
+        window.addEventListener('mousemove', onMove);
+        window.addEventListener('mouseup', onEnd);
+        window.addEventListener('touchmove', onMove, { passive: false });
+        window.addEventListener('touchend', onEnd);
+        return () => {
+          window.removeEventListener('mousemove', onMove);
+          window.removeEventListener('mouseup', onEnd);
+          window.removeEventListener('touchmove', onMove);
+          window.removeEventListener('touchend', onEnd);
+        };
+      }, [isDragging, value, min, max, magnifierSide]);
 
       const handleWheel = (e) => {
         e.preventDefault();
@@ -1482,6 +1585,8 @@
     const CREW_ID_STORAGE_KEY = 'scifi_commissions_active_crew_id_v1';
     const PROFILE_STORAGE_KEY = 'scifi_commissions_crew_profile_v1';
     const NOTIFICATIONS_STORAGE_KEY = 'scifi_commissions_notifications_v1';
+    const COMMUTE_ROSTER_STORAGE_KEY = 'scifi_commissions_commute_schedule_v1';
+    const TRANSIT_SUB_STORAGE_KEY = 'scifi_commissions_transit_sub_v1';
     const ROSTER_STORAGE_KEY = 'scifi_commissions_roster_schedule_v1';
     const ADMIN_PROTECTED_CREW_ID = '840802';
     const ADMIN_ACCESS_PASSWORD = '026930';
@@ -1571,6 +1676,8 @@
       }, [crewId]);
 
       const [commissions, setCommissions] = useState(() => loadRecordsForCrew(crewId));
+      const [editingId, setEditingId] = useState(null);
+      const [deletedToast, setDeletedToast] = useState(null);
       const isInitialCrewLoadRef = useRef(true);
 
       useEffect(() => {
@@ -1623,6 +1730,7 @@
       const [bonusDisruption, setBonusDisruption] = useState(false);
       const [bonusDayOff, setBonusDayOff] = useState(false);
       const [bonusNightStop, setBonusNightStop] = useState(false);
+      const [bonusWfly, setBonusWfly] = useState(false);
       const [bonusNoneSelected, setBonusNoneSelected] = useState(false);
       const [bonusesConfirmed, setBonusesConfirmed] = useState(false);
       const [bonusesRailKey, setBonusesRailKey] = useState(0);
@@ -1630,9 +1738,6 @@
       const [isScanning, setIsScanning] = useState(false);
       const [scanStatus, setScanStatus] = useState('');
       const [pendingScanPreview, setPendingScanPreview] = useState(null);
-
-      const [editingId, setEditingId] = useState(null);
-      const [deletedToast, setDeletedToast] = useState(null);
 
       const [confirmedDateStr, setConfirmedDateStr] = useState(null);
       const [dateRailKey, setDateRailKey] = useState(0);
@@ -1737,11 +1842,13 @@
                   ? rawRole
                   : '';
               const savedBijzonder = parsed.bijzonderPercent !== undefined ? String(parsed.bijzonderPercent) : '';
+              const savedMonthlyBasic = parsed.monthlyBasicSalary !== undefined ? String(parsed.monthlyBasicSalary) : '';
               return {
                 firstName: String(parsed.firstName || ''),
                 lastName: String(parsed.lastName || ''),
                 role: validRole,
                 bijzonderPercent: savedBijzonder,
+                monthlyBasicSalary: savedMonthlyBasic,
                 baseCode: String(parsed.baseCode || '').toUpperCase().slice(0, 3),
                 email: String(parsed.email || '')
               };
@@ -1755,6 +1862,7 @@
           lastName: '',
           role: '',
           bijzonderPercent: '',
+          monthlyBasicSalary: '',
           baseCode: '',
           email: ''
         };
@@ -1998,18 +2106,27 @@
             monthVal
           );
 
-          if (parsed.daysCount > 0) {
+          const commuteDaysParsed = parseCommuteDaysFromRosterText(rawText);
+          const commuteCount = Object.keys(commuteDaysParsed).length;
+          if (commuteCount > 0) {
+            setCommuteSchedule((prev) => ({
+              ...prev,
+              ...commuteDaysParsed
+            }));
+          }
+
+          if (parsed.daysCount > 0 || commuteCount > 0) {
             setRosterSchedule((prev) => ({
               ...prev,
               ...parsed.scheduleByDate
             }));
             setRosterImportStatus(
-              `Loaded ${parsed.daysCount} flying day${parsed.daysCount > 1 ? 's' : ''}${
-                parsed.monthYearLabel ? ` (${parsed.monthYearLabel})` : ''
-              }`
+              `Loaded ${Math.max(parsed.daysCount, commuteCount)} commute day${
+                Math.max(parsed.daysCount, commuteCount) > 1 ? 's' : ''
+              }${parsed.monthYearLabel ? ` (${parsed.monthYearLabel})` : ''}`
             );
           } else {
-            setRosterImportStatus('No flying sectors detected in PDF');
+            setRosterImportStatus('No flying sectors or airport duties detected in PDF');
           }
         } catch (err) {
           console.error('Roster PDF import error:', err);
@@ -2022,9 +2139,396 @@
 
       const handleClearRosterSchedule = () => {
         setRosterSchedule({});
+        setCommuteSchedule({});
         setRosterImportStatus('Roster data cleared');
         setTimeout(() => setRosterImportStatus(''), 2500);
       };
+
+      const [commuteSchedule, setCommuteSchedule] = useState(() => {
+        try {
+          const saved = localStorage.getItem(COMMUTE_ROSTER_STORAGE_KEY);
+          if (saved) {
+            const parsed = JSON.parse(saved);
+            if (parsed && typeof parsed === 'object') return parsed;
+          }
+        } catch (err) {
+          console.error('Commute schedule load error:', err);
+        }
+        return {};
+      });
+
+      useEffect(() => {
+        try {
+          localStorage.setItem(COMMUTE_ROSTER_STORAGE_KEY, JSON.stringify(commuteSchedule));
+        } catch (err) {
+          console.error('Commute schedule save error:', err);
+        }
+      }, [commuteSchedule]);
+
+      const formatMinutesToHHMM = (totalMins) => {
+        if (totalMins === null || totalMins === undefined || Number.isNaN(totalMins)) return '--:--';
+        const wrapped = ((Math.round(totalMins) % 1440) + 1440) % 1440;
+        const hh = String(Math.floor(wrapped / 60)).padStart(2, '0');
+        const mm = String(wrapped % 60).padStart(2, '0');
+        return `${hh}:${mm}`;
+      };
+
+      const [transitConfig, setTransitConfig] = useState(() => {
+        try {
+          const saved = localStorage.getItem(TRANSIT_SUB_STORAGE_KEY);
+          if (saved) {
+            const parsed = JSON.parse(saved);
+            if (parsed && typeof parsed === 'object') {
+              const legacyCost = Number.isFinite(Number(parsed.monthlySubscriptionCost))
+                ? Number(parsed.monthlySubscriptionCost)
+                : 45;
+              const legacyDiscount = Number.isFinite(Number(parsed.offPeakDiscountPct))
+                ? Number(parsed.offPeakDiscountPct)
+                : 40;
+              return {
+                baseTripFare: Number.isFinite(Number(parsed.baseTripFare)) ? Number(parsed.baseTripFare) : 10,
+                sub1Name:
+                  typeof parsed.sub1Name === 'string' && parsed.sub1Name.trim()
+                    ? parsed.sub1Name
+                    : 'Subscription 1',
+                sub1MonthlyCost: Number.isFinite(Number(parsed.sub1MonthlyCost))
+                  ? Number(parsed.sub1MonthlyCost)
+                  : legacyCost,
+                sub1OffPeakDiscountPct: Number.isFinite(Number(parsed.sub1OffPeakDiscountPct))
+                  ? Number(parsed.sub1OffPeakDiscountPct)
+                  : legacyDiscount,
+                sub2Name:
+                  typeof parsed.sub2Name === 'string' && parsed.sub2Name.trim()
+                    ? parsed.sub2Name
+                    : 'Subscription 2',
+                sub2MonthlyCost: Number.isFinite(Number(parsed.sub2MonthlyCost))
+                  ? Number(parsed.sub2MonthlyCost)
+                  : 0,
+                sub2OffPeakDiscountPct: Number.isFinite(Number(parsed.sub2OffPeakDiscountPct))
+                  ? Number(parsed.sub2OffPeakDiscountPct)
+                  : 40,
+                travelTimeMinutes: Number.isFinite(Number(parsed.travelTimeMinutes))
+                  ? Math.max(0, Number(parsed.travelTimeMinutes))
+                  : 60,
+                extraAfterDebriefMinutes: Number.isFinite(Number(parsed.extraAfterDebriefMinutes))
+                  ? Math.max(0, Number(parsed.extraAfterDebriefMinutes))
+                  : 0,
+                isPaused: Boolean(parsed.isPaused),
+                notesByMonth: parsed.notesByMonth && typeof parsed.notesByMonth === 'object' ? parsed.notesByMonth : {},
+                overrideByMonth: parsed.overrideByMonth && typeof parsed.overrideByMonth === 'object' ? parsed.overrideByMonth : {}
+              };
+            }
+          }
+        } catch (err) {
+          console.error('Transit config load error:', err);
+        }
+        return {
+          baseTripFare: 10,
+          sub1Name: 'Subscription 1',
+          sub1MonthlyCost: 45,
+          sub1OffPeakDiscountPct: 40,
+          sub2Name: 'Subscription 2',
+          sub2MonthlyCost: 0,
+          sub2OffPeakDiscountPct: 40,
+          travelTimeMinutes: 60,
+          extraAfterDebriefMinutes: 0,
+          isPaused: false,
+          notesByMonth: {},
+          overrideByMonth: {}
+        };
+      });
+
+      const [baseTripFareDraft, setBaseTripFareDraft] = useState(() =>
+        String(transitConfig.baseTripFare ?? 10)
+      );
+      const [sub1NameDraft, setSub1NameDraft] = useState(() =>
+        String(transitConfig.sub1Name ?? 'Subscription 1')
+      );
+      const [sub1CostDraft, setSub1CostDraft] = useState(() =>
+        String(transitConfig.sub1MonthlyCost ?? 45)
+      );
+      const [sub1DiscountDraft, setSub1DiscountDraft] = useState(() =>
+        String(transitConfig.sub1OffPeakDiscountPct ?? 40)
+      );
+      const [sub2NameDraft, setSub2NameDraft] = useState(() =>
+        String(transitConfig.sub2Name ?? 'Subscription 2')
+      );
+      const [sub2CostDraft, setSub2CostDraft] = useState(() =>
+        String(transitConfig.sub2MonthlyCost ?? 0)
+      );
+      const [sub2DiscountDraft, setSub2DiscountDraft] = useState(() =>
+        String(transitConfig.sub2OffPeakDiscountPct ?? 40)
+      );
+
+      const parseTransitNumeric = (draftVal, fallback = 0, clampMax = null) => {
+        const normalized = String(draftVal ?? '').trim().replace(',', '.').replace(/\.$/, '');
+        if (!normalized) return 0;
+        const parsed = parseFloat(normalized);
+        if (!Number.isFinite(parsed) || parsed < 0) return fallback;
+        return clampMax !== null ? Math.min(clampMax, parsed) : parsed;
+      };
+
+      const cleanTrailingDotOnBlur = (draftVal, setter, clampMax = null) => {
+        const trimmed = String(draftVal ?? '').trim();
+        if (!trimmed) {
+          setter('0');
+          return '0';
+        }
+        const withoutTrailingDot = trimmed.replace(/\.+$/, '');
+        const parsed = parseFloat(withoutTrailingDot);
+        if (!Number.isFinite(parsed) || parsed < 0) {
+          setter('0');
+          return '0';
+        }
+        const finalNum = clampMax !== null ? Math.min(clampMax, parsed) : parsed;
+        const nextStr = String(finalNum);
+        setter(nextStr);
+        return nextStr;
+      };
+
+      useEffect(() => {
+        try {
+          const s1Cost = parseTransitNumeric(sub1CostDraft, transitConfig.sub1MonthlyCost);
+          const s1Disc = parseTransitNumeric(sub1DiscountDraft, transitConfig.sub1OffPeakDiscountPct, 100);
+          const s2Cost = parseTransitNumeric(sub2CostDraft, transitConfig.sub2MonthlyCost);
+          const s2Disc = parseTransitNumeric(sub2DiscountDraft, transitConfig.sub2OffPeakDiscountPct, 100);
+          const payload = {
+            ...transitConfig,
+            baseTripFare: parseTransitNumeric(baseTripFareDraft, transitConfig.baseTripFare),
+            sub1Name: sub1NameDraft,
+            sub1MonthlyCost: s1Cost,
+            sub1OffPeakDiscountPct: s1Disc,
+            sub2Name: sub2NameDraft,
+            sub2MonthlyCost: s2Cost,
+            sub2OffPeakDiscountPct: s2Disc,
+            monthlySubscriptionCost: s1Cost,
+            offPeakDiscountPct: s1Disc
+          };
+          localStorage.setItem(TRANSIT_SUB_STORAGE_KEY, JSON.stringify(payload));
+        } catch (err) {
+          console.error('Transit config save error:', err);
+        }
+      }, [
+        transitConfig,
+        baseTripFareDraft,
+        sub1NameDraft,
+        sub1CostDraft,
+        sub1DiscountDraft,
+        sub2NameDraft,
+        sub2CostDraft,
+        sub2DiscountDraft
+      ]);
+
+      const upcomingAnalysisTarget = useMemo(() => {
+        const now = new Date();
+        const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+        const nextMonthFirst = new Date(now.getFullYear(), now.getMonth() + 1, 1);
+        const daysUntilNextMonth = Math.round(
+          (nextMonthFirst.getTime() - todayStart.getTime()) / (1000 * 60 * 60 * 24)
+        );
+        const isWithinTwoDaysBeforeMonth = daysUntilNextMonth <= 2 && daysUntilNextMonth >= 0;
+        const targetYear = isWithinTwoDaysBeforeMonth ? nextMonthFirst.getFullYear() : now.getFullYear();
+        const targetMonth = isWithinTwoDaysBeforeMonth ? nextMonthFirst.getMonth() + 1 : now.getMonth() + 1;
+        return {
+          isWithinTwoDaysBeforeMonth,
+          daysUntilNextMonth,
+          targetYear,
+          targetMonth
+        };
+      }, []);
+
+      const [transitMonthKey, setTransitMonthKey] = useState(() => {
+        const m = String(upcomingAnalysisTarget.targetMonth).padStart(2, '0');
+        return `${upcomingAnalysisTarget.targetYear}-${m}`;
+      });
+
+      const availableTransitMonths = useMemo(() => {
+        const keys = new Set([
+          `${upcomingAnalysisTarget.targetYear}-${String(upcomingAnalysisTarget.targetMonth).padStart(2, '0')}`,
+          `${selectedYear}-${String(selectedMonth).padStart(2, '0')}`
+        ]);
+        Object.keys(commuteSchedule).forEach((dStr) => {
+          if (/^\d{4}-\d{2}-\d{2}$/.test(dStr)) {
+            keys.add(dStr.slice(0, 7));
+          }
+        });
+        return [...keys].sort();
+      }, [commuteSchedule, upcomingAnalysisTarget, selectedYear, selectedMonth]);
+
+      const monthKeyToAbs = (mk) => {
+        const m = String(mk || '').match(/^(\d{4})-(\d{2})$/);
+        if (m) {
+          return Number(m[1]) * 12 + (Number(m[2]) - 1);
+        }
+        return selectedYear * 12 + (selectedMonth - 1);
+      };
+
+      const absToMonthKey = (absVal) => {
+        const y = Math.floor(absVal / 12);
+        const m = (absVal % 12) + 1;
+        return `${y}-${String(m).padStart(2, '0')}`;
+      };
+
+      const formatTransitMonthWheelVal = (absVal) => {
+        const y = Math.floor(absVal / 12);
+        const m = (absVal % 12) + 1;
+        return `${formatMonth(m)} ${String(y).slice(-2)}`;
+      };
+
+      const transitMonthWheelBounds = useMemo(() => {
+        const now = new Date();
+        const currentAbs = now.getFullYear() * 12 + now.getMonth();
+        let minAbs = currentAbs;
+        let maxAbs = currentAbs + 12;
+
+        availableTransitMonths.forEach((mk) => {
+          const abs = monthKeyToAbs(mk);
+          if (abs < minAbs) minAbs = abs;
+          if (abs > maxAbs) maxAbs = abs;
+        });
+
+        const activeAbs = monthKeyToAbs(
+          transitMonthKey || availableTransitMonths[0] || `${selectedYear}-${String(selectedMonth).padStart(2, '0')}`
+        );
+        minAbs = Math.min(minAbs, activeAbs);
+        maxAbs = Math.max(maxAbs, activeAbs);
+
+        return { minAbs, maxAbs, activeAbs };
+      }, [availableTransitMonths, transitMonthKey, selectedYear, selectedMonth]);
+
+      const transitMonthAnalysis = useMemo(() => {
+        const activeKey = transitMonthKey || availableTransitMonths[0] || `${selectedYear}-${String(selectedMonth).padStart(2, '0')}`;
+        const daysInMonth = Object.entries(commuteSchedule)
+          .filter(([dStr]) => dStr.startsWith(`${activeKey}-`))
+          .sort(([a], [b]) => a.localeCompare(b));
+
+        const baseFare = Math.max(0, parseTransitNumeric(baseTripFareDraft, transitConfig.baseTripFare));
+        const sub1Name = String(sub1NameDraft ?? '').trim() || 'Subscription 1';
+        const sub1Cost = Math.max(0, parseTransitNumeric(sub1CostDraft, transitConfig.sub1MonthlyCost));
+        const sub1DiscountPct = Math.min(
+          100,
+          Math.max(0, parseTransitNumeric(sub1DiscountDraft, transitConfig.sub1OffPeakDiscountPct, 100))
+        );
+        const sub1OffPeakMultiplier = Math.max(0, 1 - sub1DiscountPct / 100);
+
+        const sub2Name = String(sub2NameDraft ?? '').trim() || 'Subscription 2';
+        const sub2Cost = Math.max(0, parseTransitNumeric(sub2CostDraft, transitConfig.sub2MonthlyCost));
+        const sub2DiscountPct = Math.min(
+          100,
+          Math.max(0, parseTransitNumeric(sub2DiscountDraft, transitConfig.sub2OffPeakDiscountPct, 100))
+        );
+        const sub2OffPeakMultiplier = Math.max(0, 1 - sub2DiscountPct / 100);
+
+        let peakTrips = 0;
+        let offPeakTrips = 0;
+        let sub1TripsCost = 0;
+        let sub2TripsCost = 0;
+        let noSubTripsCost = 0;
+
+        const legs = [];
+
+        const travelMins = Math.max(0, Number(transitConfig.travelTimeMinutes) || 0);
+        const extraDebriefMins = Math.max(0, Number(transitConfig.extraAfterDebriefMinutes) || 0);
+
+        daysInMonth.forEach(([dateStr, dayInfo]) => {
+          const inMins = parseTimeToMinutes(dayInfo.timeIn);
+          const outMins = parseTimeToMinutes(dayInfo.timeOut);
+
+          const outboundCheckInMins =
+            inMins !== null ? (((inMins - travelMins) % 1440) + 1440) % 1440 : null;
+          const returnCheckInMins =
+            outMins !== null ? (((outMins + extraDebriefMins) % 1440) + 1440) % 1440 : null;
+
+          const addLeg = (direction, timeStr, mins) => {
+            const isPeak = isPeakCommuteTime(dateStr, mins);
+            if (isPeak) peakTrips += 1;
+            else offPeakTrips += 1;
+
+            const sub1LegFare = isPeak ? baseFare : baseFare * sub1OffPeakMultiplier;
+            const sub2LegFare = isPeak ? baseFare : baseFare * sub2OffPeakMultiplier;
+            const noSubLegFare = baseFare;
+
+            sub1TripsCost += sub1LegFare;
+            sub2TripsCost += sub2LegFare;
+            noSubTripsCost += noSubLegFare;
+
+            legs.push({
+              dateStr,
+              dutyType: dayInfo.dutyType || 'FLIGHT',
+              direction,
+              timeStr: mins !== null ? formatMinutesToHHMM(mins) : (timeStr || '--:--'),
+              isPeak,
+              sub1LegFare,
+              sub2LegFare,
+              noSubLegFare
+            });
+          };
+
+          addLeg('Outbound (Check-In)', dayInfo.timeIn, outboundCheckInMins);
+          addLeg('Return (Check-In)', dayInfo.timeOut, returnCheckInMins);
+        });
+
+        const sub1Total = sub1Cost + sub1TripsCost;
+        const sub2Total = sub2Cost + sub2TripsCost;
+        const noSubTotal = 0 + noSubTripsCost;
+
+        const options = [
+          { key: 'SUB_1', label: sub1Name, total: sub1Total, isSub: true },
+          { key: 'SUB_2', label: sub2Name, total: sub2Total, isSub: true },
+          { key: 'NONE', label: 'No Sub (100% Trips)', total: noSubTotal, isSub: false }
+        ].sort((a, b) => a.total - b.total);
+
+        const bestOption = options[0];
+        const secondBestOption = options[1] || bestOption;
+        const savingsOverNextBest = Math.max(0, secondBestOption.total - bestOption.total);
+        const isNeitherSubBest = bestOption.key === 'NONE';
+        const verdictLabel = isNeitherSubBest
+          ? 'Neither Sub - Convenient (No Sub / 100% Fares Best)'
+          : `${bestOption.label} Best`;
+
+        return {
+          monthKey: activeKey,
+          commuteDaysCount: daysInMonth.length,
+          totalTrips: peakTrips + offPeakTrips,
+          peakTrips,
+          offPeakTrips,
+          baseFare,
+          sub1Name,
+          sub1Cost,
+          sub1DiscountPct,
+          sub1OffPeakMultiplier,
+          sub1TripsCost,
+          sub1Total,
+          sub2Name,
+          sub2Cost,
+          sub2DiscountPct,
+          sub2OffPeakMultiplier,
+          sub2TripsCost,
+          sub2Total,
+          noSubTripsCost,
+          noSubTotal,
+          bestOption,
+          secondBestOption,
+          savingsOverNextBest,
+          isNeitherSubBest,
+          verdictLabel,
+          legs
+        };
+      }, [
+        commuteSchedule,
+        transitMonthKey,
+        availableTransitMonths,
+        selectedYear,
+        selectedMonth,
+        transitConfig,
+        baseTripFareDraft,
+        sub1NameDraft,
+        sub1CostDraft,
+        sub1DiscountDraft,
+        sub2NameDraft,
+        sub2CostDraft,
+        sub2DiscountDraft
+      ]);
 
       useEffect(() => {
         const formattedDay = String(dayVal).padStart(2, '0');
@@ -2378,7 +2882,12 @@
           const currentSlotVal = getEposSlotValue(slotToClear);
           if (!valToMatch || currentSlotVal === valToMatch) {
             setEposSlotValue(slotToClear, '');
-            setConfirmedEposSlots((prev) => prev.filter((s) => s !== slotToClear));
+            const remaining = [1, 2, 3, 4]
+              .filter((s) => s !== slotToClear)
+              .map((s) => getEposSlotValue(s));
+            if (!hasEnteredEposValue(remaining[0], remaining[1], remaining[2], remaining[3])) {
+              setEposConfirmed(false);
+            }
           }
           setEposRailKey((k) => k + 1);
         }
@@ -2479,14 +2988,23 @@
         return Math.round(rawTotal * 100) / 100;
       }, [rosterStatus, details, selectedSector1, selectedSector2, profileData.role, uprankerCmCapacity]);
 
+      const wflyAmount = useMemo(() => {
+        const raw = String(profileData.monthlyBasicSalary ?? '').trim();
+        const parsed = raw === '' ? NaN : parseFloat(raw);
+        const monthlyBasic = Number.isFinite(parsed) && parsed > 0 ? parsed : 100;
+        const yearlyBasic = monthlyBasic * 12;
+        return Math.round(yearlyBasic * 0.01 * 100) / 100;
+      }, [profileData.monthlyBasicSalary]);
+
       const bonusesCalculated = useMemo(() => {
         if (bonusNoneSelected) return 0;
         let total = 0;
         if (bonusDisruption) total += activeBonusRates.disruption;
         if (bonusDayOff) total += activeBonusRates.dayOffWork;
         if (bonusNightStop) total += activeBonusRates.nightStop;
+        if (bonusWfly) total += wflyAmount;
         return Math.round(total * 100) / 100;
-      }, [bonusNoneSelected, bonusDisruption, bonusDayOff, bonusNightStop, activeBonusRates]);
+      }, [bonusNoneSelected, bonusDisruption, bonusDayOff, bonusNightStop, bonusWfly, wflyAmount, activeBonusRates]);
 
       const todaysGrossTotal = useMemo(() => {
         const todayStr = toDateStr(new Date());
@@ -2581,6 +3099,7 @@
           'Disruption Payment',
           'Work Into Day-Off',
           'Night-Stop Allowance',
+          'WFLY',
           'Bonuses Gross (EUR)',
           'CC5 On Board',
           'ePos 1',
@@ -2608,6 +3127,7 @@
               r.bonusDisruption ? 'Yes' : 'No',
               r.bonusDayOff ? 'Yes' : 'No',
               r.bonusNightStop ? 'Yes' : 'No',
+              r.bonusWfly ? 'Yes' : 'No',
               (Number(r.bonusesGross) || 0).toFixed(2),
               r.cc5OnBoard ? 'Yes' : 'No',
               (Number(r.epos1) || 0).toFixed(2),
@@ -2623,15 +3143,39 @@
           )
         ];
 
+        const fileName = `commissions_${selectedYear}_${String(selectedMonth).padStart(2, '0')}.csv`;
         const blob = new Blob([csvLines.join('\n')], { type: 'text/csv;charset=utf-8;' });
-        const url = URL.createObjectURL(blob);
-        const link = document.createElement('a');
-        link.href = url;
-        link.setAttribute('download', `commissions_${selectedYear}_${String(selectedMonth).padStart(2, '0')}.csv`);
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
-        URL.revokeObjectURL(url);
+
+        const triggerAnchorDownload = () => {
+          const url = URL.createObjectURL(blob);
+          const link = document.createElement('a');
+          link.href = url;
+          link.setAttribute('download', fileName);
+          document.body.appendChild(link);
+          link.click();
+          document.body.removeChild(link);
+          URL.revokeObjectURL(url);
+        };
+
+        if (window.isSecureContext && typeof window.showSaveFilePicker === 'function') {
+          window
+            .showSaveFilePicker({
+              suggestedName: fileName,
+              types: [{ description: 'CSV Spreadsheet', accept: { 'text/csv': ['.csv'] } }]
+            })
+            .then(async (handle) => {
+              const writable = await handle.createWritable();
+              await writable.write(blob);
+              await writable.close();
+            })
+            .catch((err) => {
+              if (err && err.name === 'AbortError') return;
+              triggerAnchorDownload();
+            });
+          return;
+        }
+
+        triggerAnchorDownload();
       };
 
       const csvInputRef = useRef(null);
@@ -2692,20 +3236,22 @@
           const iDistTier = colIdx('distance tier', 4);
           const iTierVal = isNewSchema ? colIdx('sector pay gross (eur)', 5) : colIdx('tier value (eur)', 5);
           const iUprankerCm = isNewSchema ? colIdx('upranker cm capacity', 6) : -1;
+          const hasWflyCol = headers.includes('wfly');
           const iBonusDisruption = isNewSchema ? colIdx('disruption payment', 7) : -1;
           const iBonusDayOff = isNewSchema ? colIdx('work into day-off', 8) : -1;
           const iBonusNightStop = isNewSchema ? colIdx('night-stop allowance', 9) : -1;
-          const iBonusesGross = isNewSchema ? colIdx('bonuses gross (eur)', 10) : -1;
-          const iCc5 = colIdx('cc5 on board', isNewSchema ? 11 : 6);
-          const iEpos1 = colIdx('epos 1', isNewSchema ? 12 : 7);
-          const iEpos2 = colIdx('epos 2', isNewSchema ? 13 : 8);
-          const iEpos3 = colIdx('epos 3', isNewSchema ? 14 : 9);
-          const iEpos4 = colIdx('epos 4', isNewSchema ? 15 : 10);
-          const iSales = colIdx('total sales (eur)', isNewSchema ? 16 : 11);
-          const iGrossRate = colIdx('gross rate (%)', isNewSchema ? 17 : 12);
-          const iGross = colIdx('gross commission (eur)', isNewSchema ? 18 : 13);
-          const iBijzonder = colIdx('bijzonder (%)', isNewSchema ? 19 : 14);
-          const iNet = colIdx('net commission (eur)', isNewSchema ? 20 : 15);
+          const iBonusWfly = hasWflyCol ? colIdx('wfly', 10) : -1;
+          const iBonusesGross = isNewSchema ? colIdx('bonuses gross (eur)', hasWflyCol ? 11 : 10) : -1;
+          const iCc5 = colIdx('cc5 on board', isNewSchema ? (hasWflyCol ? 12 : 11) : 6);
+          const iEpos1 = colIdx('epos 1', isNewSchema ? (hasWflyCol ? 13 : 12) : 7);
+          const iEpos2 = colIdx('epos 2', isNewSchema ? (hasWflyCol ? 14 : 13) : 8);
+          const iEpos3 = colIdx('epos 3', isNewSchema ? (hasWflyCol ? 15 : 14) : 9);
+          const iEpos4 = colIdx('epos 4', isNewSchema ? (hasWflyCol ? 16 : 15) : 10);
+          const iSales = colIdx('total sales (eur)', isNewSchema ? (hasWflyCol ? 17 : 16) : 11);
+          const iGrossRate = colIdx('gross rate (%)', isNewSchema ? (hasWflyCol ? 18 : 17) : 12);
+          const iGross = colIdx('gross commission (eur)', isNewSchema ? (hasWflyCol ? 19 : 18) : 13);
+          const iBijzonder = colIdx('bijzonder (%)', isNewSchema ? (hasWflyCol ? 20 : 19) : 14);
+          const iNet = colIdx('net commission (eur)', isNewSchema ? (hasWflyCol ? 21 : 20) : 15);
 
           const importedRecords = [];
           for (let r = 1; r < lines.length; r++) {
@@ -2752,6 +3298,7 @@
             const hasDisruption = iBonusDisruption !== -1 && String(cols[iBonusDisruption] || '').toLowerCase() === 'yes';
             const hasDayOff = iBonusDayOff !== -1 && String(cols[iBonusDayOff] || '').toLowerCase() === 'yes';
             const hasNightStop = iBonusNightStop !== -1 && String(cols[iBonusNightStop] || '').toLowerCase() === 'yes';
+            const hasWfly = iBonusWfly !== -1 && String(cols[iBonusWfly] || '').toLowerCase() === 'yes';
 
             importedRecords.push({
               id: `imp-${Date.now()}-${r}-${Math.random().toString(36).slice(2, 6)}`,
@@ -2770,7 +3317,8 @@
               bonusDisruption: hasDisruption,
               bonusDayOff: hasDayOff,
               bonusNightStop: hasNightStop,
-              bonusNoneSelected: !hasDisruption && !hasDayOff && !hasNightStop && importedBonusesGross === 0,
+              bonusWfly: hasWfly,
+              bonusNoneSelected: !hasDisruption && !hasDayOff && !hasNightStop && !hasWfly && importedBonusesGross === 0,
               bonusesGross: importedBonusesGross,
               cc5OnBoard: cc5,
               epos1: e1,
@@ -2918,6 +3466,7 @@
         setBonusDisruption(false);
         setBonusDayOff(false);
         setBonusNightStop(false);
+        setBonusWfly(false);
         setBonusNoneSelected(false);
         setBonusesConfirmed(false);
         setEditingId(null);
@@ -2956,7 +3505,8 @@
         const hasDisruption = Boolean(item.bonusDisruption);
         const hasDayOff = Boolean(item.bonusDayOff);
         const hasNightStop = Boolean(item.bonusNightStop);
-        const hasAnyActiveBonus = hasDisruption || hasDayOff || hasNightStop;
+        const hasWfly = Boolean(item.bonusWfly);
+        const hasAnyActiveBonus = hasDisruption || hasDayOff || hasNightStop || hasWfly;
         const resolvedBonusNone =
           !hasAnyActiveBonus &&
           (Boolean(item.bonusNoneSelected) ||
@@ -2966,6 +3516,7 @@
         setBonusDisruption(hasDisruption);
         setBonusDayOff(hasDayOff);
         setBonusNightStop(hasNightStop);
+        setBonusWfly(hasWfly);
         setBonusNoneSelected(resolvedBonusNone);
         const hasBonusState = Boolean(hasAnyActiveBonus || resolvedBonusNone);
         setBonusesConfirmed(hasBonusState);
@@ -3021,7 +3572,8 @@
         rosterStatus !== 'SALE' ||
         totalSalesCalculated > 0 ||
         sectorPayCalculated > 0 ||
-        bonusesCalculated > 0;
+        bonusesCalculated > 0 ||
+        bonusWfly;
       const hasAnyNonZeroEpos =
         (Number(epos1) || 0) !== 0 ||
         (Number(epos2) || 0) !== 0 ||
@@ -3101,6 +3653,7 @@
             bonusDisruption,
             bonusDayOff,
             bonusNightStop,
+            bonusWfly,
             bonusNoneSelected,
             bonusesGross: bonusesCalculated,
             epos1: isSaleDay ? Number(epos1) || 0 : 0,
@@ -3216,6 +3769,7 @@
             bonusDisruption,
             bonusDayOff,
             bonusNightStop,
+            bonusWfly,
             bonusNoneSelected,
             bonusesGross: bonusesCalculated,
             epos1: 0,
@@ -3270,10 +3824,10 @@
 
       const sectorOptions = ['1 Sector', '2 Sectors', '3 Sectors', '4 Sectors'];
       const directNonSaleButtons = [
-        { label: 'Day Off', recordValue: 'Day OFF' },
-        { label: 'Annual Leave', recordValue: 'Annual Leave' },
         { label: 'STBY', recordValue: 'STBY' },
-        { label: 'ADTY', recordValue: 'ADTY' }
+        { label: 'ADTY', recordValue: 'ADTY' },
+        { label: 'Day Off', recordValue: 'Day OFF' },
+        { label: 'Annual Leave', recordValue: 'Annual Leave' }
       ];
 
       const [collapsedCards, setCollapsedCards] = useState({
@@ -3304,7 +3858,7 @@
 
       const isSectorsCardActive = Boolean(sectorsConfirmed && isSectorsSelectionComplete);
 
-      const hasBonusSelection = Boolean(bonusDisruption || bonusDayOff || bonusNightStop || bonusNoneSelected);
+      const hasBonusSelection = Boolean(bonusDisruption || bonusDayOff || bonusNightStop || bonusWfly || bonusNoneSelected);
       const isBonusesCardActive = Boolean(bonusesConfirmed && hasBonusSelection);
 
       const hasEposInput = hasEnteredEposValue(epos1, epos2, epos3, epos4);
@@ -4065,7 +4619,7 @@
 
                   {isCardOpen(3) && (
                     <>
-                      <div className="relative z-20 grid grid-cols-4 gap-1.5">
+                      <div className="relative z-20 grid grid-cols-3 sm:grid-cols-5 gap-1.5">
                         <button
                           type="button"
                           onClick={() => {
@@ -4098,7 +4652,7 @@
                               : 'bg-[#030712]/55 border-amber-400/25 text-amber-300/70 hover:border-amber-400/60 hover:text-amber-200'
                           }`}
                         >
-                          <span className="text-[8.5px] font-mono uppercase leading-tight">Day-Off Work</span>
+                          <span className="text-[8.5px] font-mono uppercase leading-tight">Delayed into D/O</span>
                           <span className="text-[9.5px] font-numbers font-bold leading-none">
                             {formatCurrency(activeBonusRates.dayOffWork)}
                           </span>
@@ -4126,9 +4680,29 @@
                         <button
                           type="button"
                           onClick={() => {
+                            setBonusNoneSelected(false);
+                            setBonusWfly((prev) => !prev);
+                            setBonusesRailKey((k) => k + 1);
+                          }}
+                          className={`py-1.5 px-1 rounded-lg border text-center flex flex-col items-center justify-center gap-0.5 transition-all active:scale-95 ${
+                            bonusWfly
+                              ? 'bg-amber-400/20 border-amber-400 text-amber-200 font-bold shadow-[0_0_12px_rgba(251,191,36,0.35)]'
+                              : 'bg-[#030712]/55 border-amber-400/25 text-amber-300/70 hover:border-amber-400/60 hover:text-amber-200'
+                          }`}
+                        >
+                          <span className="text-[8.5px] font-mono uppercase leading-tight">WFLY</span>
+                          <span className="text-[9.5px] font-numbers font-bold leading-none">
+                            {formatCurrency(wflyAmount)}
+                          </span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
                             setBonusDisruption(false);
                             setBonusDayOff(false);
                             setBonusNightStop(false);
+                            setBonusWfly(false);
                             setBonusNoneSelected((prev) => !prev);
                             setBonusesRailKey((k) => k + 1);
                           }}
@@ -5307,6 +5881,34 @@
 
                         <div className="bg-[#030712]/50 border border-[#00E5FF]/15 rounded-lg p-2 flex flex-col gap-0.5">
                           <label
+                            htmlFor="profile-monthly-basic-salary"
+                            className="text-[10px] text-[#00E5FF] uppercase tracking-wider font-semibold"
+                          >
+                            Monthly Basic Salary (€) <span className="text-gray-400">(Optional)</span>
+                          </label>
+                          <div className="relative flex items-center h-[30px] bg-[#0F172A] border border-[#00E5FF]/20 focus-within:border-[#00E5FF] rounded-md px-2.5">
+                            <input
+                              id="profile-monthly-basic-salary"
+                              type="text"
+                              inputMode="decimal"
+                              value={profileData.monthlyBasicSalary}
+                              onChange={(e) => {
+                                const cleaned = sanitizeDecimalInput(e.target.value);
+                                setProfileData((prev) => ({ ...prev, monthlyBasicSalary: cleaned }));
+                                setIsProfileDirty(true);
+                                if (profileSavedNotice) setProfileSavedNotice('');
+                              }}
+                              placeholder="Used to calculate you WFLY payments"
+                              className="w-full bg-transparent text-sm text-white outline-none input-clean pr-4"
+                            />
+                            {String(profileData.monthlyBasicSalary || '').trim() !== '' && (
+                              <span className="text-xs font-numbers text-[#00E5FF]/80 ml-1 select-none">€</span>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="bg-[#030712]/50 border border-[#00E5FF]/15 rounded-lg p-2 flex flex-col gap-0.5">
+                          <label
                             htmlFor="profile-base-code"
                             className="text-[10px] text-[#00E5FF] uppercase tracking-wider font-semibold"
                           >
@@ -5434,6 +6036,529 @@
                   </div>
                 </div>
               )}
+
+              {activeMobilePage === 4 && (() => {
+                const currentNote = transitConfig.notesByMonth?.[transitMonthAnalysis.monthKey] || '';
+                const currentOverride = transitConfig.overrideByMonth?.[transitMonthAnalysis.monthKey] || 'AUTO';
+                const activeChoiceKey =
+                  currentOverride === 'AUTO' ? transitMonthAnalysis.bestOption.key : currentOverride;
+                const activeChoiceTotal =
+                  activeChoiceKey === 'SUB_1'
+                    ? transitMonthAnalysis.sub1Total
+                    : activeChoiceKey === 'SUB_2'
+                    ? transitMonthAnalysis.sub2Total
+                    : transitMonthAnalysis.noSubTotal;
+
+                const comparisonCards = [
+                  {
+                    key: 'SUB_1',
+                    title: transitMonthAnalysis.sub1Name,
+                    total: transitMonthAnalysis.sub1Total,
+                    breakdown: `${formatCurrency(transitMonthAnalysis.sub1Cost)} Sub + ${formatCurrency(
+                      transitMonthAnalysis.sub1TripsCost
+                    )} Trips (${100 - transitMonthAnalysis.sub1DiscountPct}% off-peak)`,
+                    borderClass: 'border-[#00E5FF]',
+                    textClass: 'text-[#00E5FF]'
+                  },
+                  {
+                    key: 'SUB_2',
+                    title: transitMonthAnalysis.sub2Name,
+                    total: transitMonthAnalysis.sub2Total,
+                    breakdown: `${formatCurrency(transitMonthAnalysis.sub2Cost)} Sub + ${formatCurrency(
+                      transitMonthAnalysis.sub2TripsCost
+                    )} Trips (${100 - transitMonthAnalysis.sub2DiscountPct}% off-peak)`,
+                    borderClass: 'border-[#C084FC]',
+                    textClass: 'text-[#C084FC]'
+                  },
+                  {
+                    key: 'NONE',
+                    title: 'No Sub (100% Trips)',
+                    total: transitMonthAnalysis.noSubTotal,
+                    breakdown: `€0.00 Sub + ${transitMonthAnalysis.totalTrips} × 100% single fare (${formatCurrency(
+                      transitMonthAnalysis.noSubTripsCost
+                    )})`,
+                    borderClass: 'border-[#00FF87]',
+                    textClass: 'text-[#00FF87]'
+                  }
+                ];
+
+                return (
+                  <div className="lg:col-span-12 flex flex-col gap-3">
+                    {upcomingAnalysisTarget.isWithinTwoDaysBeforeMonth && (
+                      <div className="panel-bg rounded-xl p-3 border border-[#C084FC]/60 bg-[#C084FC]/10 flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-mono text-[#E9D5FF] font-semibold">
+                          Monthly Check Active ({upcomingAnalysisTarget.daysUntilNextMonth}d before 1st): Highlighting{' '}
+                          {upcomingAnalysisTarget.targetYear}-{String(upcomingAnalysisTarget.targetMonth).padStart(2, '0')}
+                        </span>
+                      </div>
+                    )}
+
+                    <div className="panel-bg rounded-xl p-4 relative overflow-hidden">
+                      <div
+                        aria-hidden="true"
+                        className="absolute top-0 left-0 w-1 h-full rounded-l-xl bg-[#C084FC] shadow-[0_0_10px_#C084FC] pointer-events-none"
+                      />
+                      <div className="flex items-center justify-between gap-2 flex-wrap mb-3">
+                        <span className="text-xs font-mono uppercase tracking-widest text-[#C084FC] font-semibold">
+                          Train / Bus Subscriptions &amp; Monthly Analysis
+                        </span>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span className="text-[10px] font-mono text-gray-400 uppercase">
+                            Month
+                          </span>
+                          <div
+                            data-no-page-swipe="true"
+                            className="w-[78px] h-[38px] shrink-0"
+                            title="Drag or scroll to change month"
+                          >
+                            <VerticalWheelSelector
+                              label="M/Y"
+                              fullLabel="Month"
+                              value={transitMonthWheelBounds.activeAbs}
+                              onChange={(nextAbs) => {
+                                const clamped = Math.max(
+                                  transitMonthWheelBounds.minAbs,
+                                  Math.min(transitMonthWheelBounds.maxAbs, nextAbs)
+                                );
+                                setTransitMonthKey(absToMonthKey(clamped));
+                              }}
+                              min={transitMonthWheelBounds.minAbs}
+                              max={transitMonthWheelBounds.maxAbs}
+                              formatVal={formatTransitMonthWheelVal}
+                              magnifierSide="left"
+                              showArrows={true}
+                            />
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="bg-[#030712]/65 border border-[#C084FC]/35 rounded-xl p-3 flex flex-col gap-2.5 text-xs font-mono mb-3">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                          <div className="flex flex-col gap-1">
+                            <label htmlFor="transit-base-fare" className="text-[9.5px] text-gray-400 uppercase">
+                              Single Trip Fare (€)
+                            </label>
+                            <input
+                              id="transit-base-fare"
+                              type="text"
+                              inputMode="decimal"
+                              value={baseTripFareDraft}
+                              onChange={(e) => {
+                                const cleaned = sanitizeDecimalInput(e.target.value);
+                                setBaseTripFareDraft(cleaned);
+                                const num = parseFloat(cleaned);
+                                if (Number.isFinite(num) && num >= 0) {
+                                  setTransitConfig((prev) => ({ ...prev, baseTripFare: num }));
+                                } else if (cleaned === '') {
+                                  setTransitConfig((prev) => ({ ...prev, baseTripFare: 0 }));
+                                }
+                              }}
+                              onBlur={(e) => {
+                                const cleanedStr = cleanTrailingDotOnBlur(
+                                  e.target.value,
+                                  setBaseTripFareDraft
+                                );
+                                setTransitConfig((prev) => ({
+                                  ...prev,
+                                  baseTripFare: parseTransitNumeric(cleanedStr, prev.baseTripFare)
+                                }));
+                              }}
+                              className="h-[30px] bg-[#0F172A] border border-white/35 rounded px-2 text-sm font-numbers font-bold text-white outline-none input-clean"
+
+                            />
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-2">
+                            <div className="flex flex-col gap-1 min-w-0">
+                              <label htmlFor="transit-travel-time" className="text-[9.5px] text-gray-400 uppercase truncate">
+                                Travel Time (mins)
+                              </label>
+                              <input
+                                id="transit-travel-time"
+                                type="text"
+                                inputMode="numeric"
+                                value={transitConfig.travelTimeMinutes}
+                                onChange={(e) => {
+                                  const digits = e.target.value.replace(/\D/g, '');
+                                  setTransitConfig((prev) => ({
+                                    ...prev,
+                                    travelTimeMinutes: digits === '' ? 0 : parseInt(digits, 10) || 0
+                                  }));
+                                }}
+                                className="h-[30px] bg-[#0F172A] border border-white/35 rounded px-2 text-sm font-numbers font-bold text-white outline-none input-clean"
+
+                              />
+                            </div>
+
+                            <div className="flex flex-col gap-1 min-w-0">
+                              <label htmlFor="transit-extra-debrief" className="text-[9.5px] text-gray-400 uppercase truncate">
+                                Extra Debrief (mins)
+                              </label>
+                              <input
+                                id="transit-extra-debrief"
+                                type="text"
+                                inputMode="numeric"
+                                value={transitConfig.extraAfterDebriefMinutes}
+                                onChange={(e) => {
+                                  const digits = e.target.value.replace(/\D/g, '');
+                                  setTransitConfig((prev) => ({
+                                    ...prev,
+                                    extraAfterDebriefMinutes: digits === '' ? 0 : parseInt(digits, 10) || 0
+                                  }));
+                                }}
+                                className="h-[30px] bg-[#0F172A] border border-white/35 rounded px-2 text-sm font-numbers font-bold text-white outline-none input-clean"
+
+                              />
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 pt-2 border-t border-white/10">
+                          <div className="flex flex-col gap-2">
+                            <div className="flex flex-col gap-1">
+                              <label htmlFor="transit-sub1-name" className="text-[9.5px] text-[#00E5FF] uppercase font-semibold">
+                                Subscription 1 Name
+                              </label>
+                              <input
+                                id="transit-sub1-name"
+                                type="text"
+                                value={sub1NameDraft}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  setSub1NameDraft(val);
+                                  setTransitConfig((prev) => ({ ...prev, sub1Name: val }));
+                                }}
+                                placeholder="e.g. NS Dal Voordeel"
+                                className="h-[30px] bg-[#0F172A] border border-[#00E5FF]/30 focus:border-[#00E5FF] rounded-lg px-2.5 text-xs font-bold text-white outline-none"
+                              />
+                            </div>
+                            <div className="grid grid-cols-2 gap-2">
+                              <div className="flex flex-col gap-1">
+                                <label htmlFor="transit-sub1-cost" className="text-[9px] text-gray-400 uppercase">
+                                  Monthly Cost (€)
+                                </label>
+                                <input
+                                  id="transit-sub1-cost"
+                                  type="text"
+                                  inputMode="decimal"
+                                  value={sub1CostDraft}
+                                  onChange={(e) => {
+                                    const cleaned = sanitizeDecimalInput(e.target.value);
+                                    setSub1CostDraft(cleaned);
+                                    const num = parseFloat(cleaned);
+                                    if (Number.isFinite(num) && num >= 0) {
+                                      setTransitConfig((prev) => ({
+                                        ...prev,
+                                        sub1MonthlyCost: num,
+                                        monthlySubscriptionCost: num
+                                      }));
+                                    } else if (cleaned === '') {
+                                      setTransitConfig((prev) => ({
+                                        ...prev,
+                                        sub1MonthlyCost: 0,
+                                        monthlySubscriptionCost: 0
+                                      }));
+                                    }
+                                  }}
+                                  onBlur={(e) => {
+                                    const cleanedStr = cleanTrailingDotOnBlur(e.target.value, setSub1CostDraft);
+                                    const finalNum = parseTransitNumeric(cleanedStr, transitConfig.sub1MonthlyCost);
+                                    setTransitConfig((prev) => ({
+                                      ...prev,
+                                      sub1MonthlyCost: finalNum,
+                                      monthlySubscriptionCost: finalNum
+                                    }));
+                                  }}
+                                  className="h-[30px] bg-[#0F172A] border border-[#00E5FF]/30 rounded-lg px-2 text-sm font-numbers font-bold text-white outline-none input-clean"
+                                />
+                              </div>
+                              <div className="flex flex-col gap-1">
+                                <label htmlFor="transit-sub1-discount" className="text-[9px] text-gray-400 uppercase">
+                                  Off-Peak Discount (%)
+                                </label>
+                                <input
+                                  id="transit-sub1-discount"
+                                  type="text"
+                                  inputMode="decimal"
+                                  value={sub1DiscountDraft}
+                                  onChange={(e) => {
+                                    const cleaned = sanitizeDecimalInput(e.target.value);
+                                    setSub1DiscountDraft(cleaned);
+                                    const num = parseFloat(cleaned);
+                                    if (Number.isFinite(num) && num >= 0) {
+                                      const clamped = Math.min(100, num);
+                                      setTransitConfig((prev) => ({
+                                        ...prev,
+                                        sub1OffPeakDiscountPct: clamped,
+                                        offPeakDiscountPct: clamped
+                                      }));
+                                    } else if (cleaned === '') {
+                                      setTransitConfig((prev) => ({
+                                        ...prev,
+                                        sub1OffPeakDiscountPct: 0,
+                                        offPeakDiscountPct: 0
+                                      }));
+                                    }
+                                  }}
+                                  onBlur={(e) => {
+                                    const cleanedStr = cleanTrailingDotOnBlur(
+                                      e.target.value,
+                                      setSub1DiscountDraft,
+                                      100
+                                    );
+                                    const finalNum = parseTransitNumeric(
+                                      cleanedStr,
+                                      transitConfig.sub1OffPeakDiscountPct,
+                                      100
+                                    );
+                                    setTransitConfig((prev) => ({
+                                      ...prev,
+                                      sub1OffPeakDiscountPct: finalNum,
+                                      offPeakDiscountPct: finalNum
+                                    }));
+                                  }}
+                                  className="h-[30px] bg-[#0F172A] border border-[#00E5FF]/30 rounded-lg px-2 text-sm font-numbers font-bold text-white outline-none input-clean"
+                                />
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="flex flex-col gap-2">
+                            <div className="flex flex-col gap-1">
+                              <label htmlFor="transit-sub2-name" className="text-[9.5px] text-[#C084FC] uppercase font-semibold">
+                                Subscription 2 Name
+                              </label>
+                              <input
+                                id="transit-sub2-name"
+                                type="text"
+                                value={sub2NameDraft}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  setSub2NameDraft(val);
+                                  setTransitConfig((prev) => ({ ...prev, sub2Name: val }));
+                                }}
+                                placeholder="e.g. Weekend / Bus Pass"
+                                className="h-[30px] bg-[#0F172A] border border-[#C084FC]/30 focus:border-[#C084FC] rounded-lg px-2.5 text-xs font-bold text-white outline-none"
+                              />
+                            </div>
+                            <div className="grid grid-cols-2 gap-2">
+                              <div className="flex flex-col gap-1">
+                                <label htmlFor="transit-sub2-cost" className="text-[9px] text-gray-400 uppercase">
+                                  Monthly Cost (€)
+                                </label>
+                                <input
+                                  id="transit-sub2-cost"
+                                  type="text"
+                                  inputMode="decimal"
+                                  value={sub2CostDraft}
+                                  onChange={(e) => {
+                                    const cleaned = sanitizeDecimalInput(e.target.value);
+                                    setSub2CostDraft(cleaned);
+                                    const num = parseFloat(cleaned);
+                                    if (Number.isFinite(num) && num >= 0) {
+                                      setTransitConfig((prev) => ({ ...prev, sub2MonthlyCost: num }));
+                                    } else if (cleaned === '') {
+                                      setTransitConfig((prev) => ({ ...prev, sub2MonthlyCost: 0 }));
+                                    }
+                                  }}
+                                  onBlur={(e) => {
+                                    const cleanedStr = cleanTrailingDotOnBlur(e.target.value, setSub2CostDraft);
+                                    setTransitConfig((prev) => ({
+                                      ...prev,
+                                      sub2MonthlyCost: parseTransitNumeric(cleanedStr, prev.sub2MonthlyCost)
+                                    }));
+                                  }}
+                                  className="h-[30px] bg-[#0F172A] border border-[#C084FC]/30 rounded-lg px-2 text-sm font-numbers font-bold text-white outline-none input-clean"
+                                />
+                              </div>
+                              <div className="flex flex-col gap-1">
+                                <label htmlFor="transit-sub2-discount" className="text-[9px] text-gray-400 uppercase">
+                                  Off-Peak Discount (%)
+                                </label>
+                                <input
+                                  id="transit-sub2-discount"
+                                  type="text"
+                                  inputMode="decimal"
+                                  value={sub2DiscountDraft}
+                                  onChange={(e) => {
+                                    const cleaned = sanitizeDecimalInput(e.target.value);
+                                    setSub2DiscountDraft(cleaned);
+                                    const num = parseFloat(cleaned);
+                                    if (Number.isFinite(num) && num >= 0) {
+                                      setTransitConfig((prev) => ({
+                                        ...prev,
+                                        sub2OffPeakDiscountPct: Math.min(100, num)
+                                      }));
+                                    } else if (cleaned === '') {
+                                      setTransitConfig((prev) => ({ ...prev, sub2OffPeakDiscountPct: 0 }));
+                                    }
+                                  }}
+                                  onBlur={(e) => {
+                                    const cleanedStr = cleanTrailingDotOnBlur(
+                                      e.target.value,
+                                      setSub2DiscountDraft,
+                                      100
+                                    );
+                                    setTransitConfig((prev) => ({
+                                      ...prev,
+                                      sub2OffPeakDiscountPct: parseTransitNumeric(
+                                        cleanedStr,
+                                        prev.sub2OffPeakDiscountPct,
+                                        100
+                                      )
+                                    }));
+                                  }}
+                                  className="h-[30px] bg-[#0F172A] border border-[#C084FC]/30 rounded-lg px-2 text-sm font-numbers font-bold text-white outline-none input-clean"
+                                />
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="panel-bg rounded-xl p-4 relative overflow-hidden mb-4">
+                      <div
+                        aria-hidden="true"
+                        className="absolute top-0 left-0 w-1 h-full rounded-l-xl bg-[#C084FC] shadow-[0_0_10px_#C084FC] pointer-events-none"
+                      />
+
+                      <div className="flex items-center justify-between gap-2 mb-3">
+                        <span className="text-xs font-mono uppercase tracking-widest text-[#C084FC] font-semibold">
+                          Subscription Summaries &amp; Choice Advice
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 mb-3">
+                        {comparisonCards.map((card) => {
+                          const isLowest = transitMonthAnalysis.bestOption.key === card.key;
+                          const isSelectedChoice = activeChoiceKey === card.key;
+                          const isMoreExpensive = card.total > transitMonthAnalysis.bestOption.total;
+                          return (
+                            <div
+                              key={card.key}
+                              className={`bg-[#030712]/65 rounded-xl p-3 border transition-all flex flex-col justify-between gap-1.5 ${
+                                isLowest
+                                  ? `${card.borderClass} shadow-[0_0_16px_rgba(0,255,135,0.22)]`
+                                  : isMoreExpensive
+                                  ? 'border-red-500 shadow-[0_0_12px_rgba(239,68,68,0.22)]'
+                                  : 'border-white/10'
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-1.5">
+                                <span className={`text-[10px] font-mono uppercase font-bold truncate ${card.textClass}`}>
+                                  {card.title}
+                                </span>
+                                <div className="flex items-center gap-1 shrink-0">
+                                  {isLowest && (
+                                    <span className="px-1.5 py-0.5 rounded bg-[#00FF87]/15 border border-[#00FF87]/50 text-[#00FF87] text-[8.5px] font-mono font-bold uppercase">
+                                      Lowest
+                                    </span>
+                                  )}
+                                  {isSelectedChoice && (
+                                    <span className="px-1.5 py-0.5 rounded bg-[#C084FC]/20 border border-[#C084FC]/50 text-[#E9D5FF] text-[8.5px] font-mono font-bold uppercase">
+                                      {currentOverride === 'AUTO' ? 'Auto Pick' : 'Selected'}
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+
+                              <div className={`text-lg font-numbers font-bold ${card.textClass}`}>
+                                {formatCurrency(card.total)}
+                              </div>
+
+                              <div className="text-[9.5px] font-mono text-gray-400 leading-snug">
+                                {card.breakdown}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      <div className="bg-[#030712]/60 border border-[#00FF87]/35 rounded-xl p-3 mb-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                        <div className="flex flex-col gap-0.5">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-[9.5px] font-mono uppercase text-gray-400">
+                              {transitMonthAnalysis.commuteDaysCount}d / {transitMonthAnalysis.totalTrips} trips (Peak{' '}
+                              {transitMonthAnalysis.peakTrips} • Off-Peak {transitMonthAnalysis.offPeakTrips})
+                            </span>
+                            <span className="text-[#00E5FF]">•</span>
+                            <span className="text-[10px] font-mono uppercase font-bold text-[#00FF87]">
+                              {transitMonthAnalysis.verdictLabel}
+                            </span>
+                          </div>
+                          <div className="text-xs font-mono text-white">
+                            Saves{' '}
+                            <span className="font-numbers font-bold text-[#00FF87]">
+                              {formatCurrency(transitMonthAnalysis.savingsOverNextBest)}
+                            </span>{' '}
+                            over next-best ({transitMonthAnalysis.secondBestOption.label} at{' '}
+                            <span className="font-numbers text-gray-300">
+                              {formatCurrency(transitMonthAnalysis.secondBestOption.total)}
+                            </span>
+                            ) • Active Month Choice Total:{' '}
+                            <span className="font-numbers font-bold text-[#00E5FF]">
+                              {formatCurrency(activeChoiceTotal)}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1 shrink-0 flex-wrap">
+                          {[
+                            { id: 'AUTO', label: 'AUTO' },
+                            { id: 'SUB_1', label: 'SUB 1' },
+                            { id: 'SUB_2', label: 'SUB 2' },
+                            { id: 'NONE', label: 'NONE' }
+                          ].map((opt) => (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() =>
+                                setTransitConfig((prev) => ({
+                                  ...prev,
+                                  overrideByMonth: {
+                                    ...(prev.overrideByMonth || {}),
+                                    [transitMonthAnalysis.monthKey]: opt.id
+                                  }
+                                }))
+                              }
+                              className={`px-2 py-1 rounded text-[9px] font-mono uppercase border transition-all ${
+                                currentOverride === opt.id
+                                  ? 'bg-[#C084FC]/25 border-[#C084FC] text-white font-bold shadow-[0_0_10px_rgba(192,132,252,0.3)]'
+                                  : 'border-white/15 text-gray-400 hover:text-white'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="flex flex-col gap-1">
+                        <label htmlFor="transit-month-note" className="text-[9.5px] font-mono uppercase text-gray-400">
+                          Monthly Notes / Override Reason
+                        </label>
+                        <input
+                          id="transit-month-note"
+                          type="text"
+                          value={currentNote}
+                          onChange={(e) =>
+                            setTransitConfig((prev) => ({
+                              ...prev,
+                              notesByMonth: {
+                                ...(prev.notesByMonth || {}),
+                                [transitMonthAnalysis.monthKey]: e.target.value
+                              }
+                            }))
+                          }
+                          placeholder="Add monthly commute note..."
+                          className="h-[32px] bg-[#030712]/70 border border-white/15 focus:border-[#C084FC] rounded-lg px-2.5 text-xs font-mono text-white outline-none"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
 
               {activeMobilePage === 3 && (() => {
                 const unreadNotifications = notifications.filter((n) => !n.read);
@@ -5636,11 +6761,15 @@
               role="dialog"
               aria-modal="true"
               aria-label="Send Feedback"
-              className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+              style={{
+                paddingTop: 'calc(env(safe-area-inset-top, 0px) + 3.25rem)',
+                paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 1rem)'
+              }}
+              className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-start sm:items-center justify-center px-4 overflow-y-auto"
             >
               <div
                 onClick={(e) => e.stopPropagation()}
-                className="w-full max-w-md bg-[#0F172A] border border-[#00E5FF]/35 rounded-2xl p-4 sm:p-5 shadow-[0_0_30px_rgba(0,229,255,0.2)] flex flex-col gap-3"
+                className="w-full max-w-md mt-2 sm:mt-0 max-h-[calc(100dvh-5.5rem)] overflow-y-auto bg-[#0F172A] border border-[#00E5FF]/35 rounded-2xl p-4 sm:p-5 shadow-[0_0_30px_rgba(0,229,255,0.2)] flex flex-col gap-3"
               >
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-mono uppercase tracking-widest text-[#00E5FF] font-semibold">
@@ -5710,7 +6839,7 @@
             className="fixed bottom-0 inset-x-0 z-40 bg-[#060B18]/95 backdrop-blur-md border-t border-white/10 shadow-[0_-8px_28px_rgba(0,0,0,0.75)]"
             style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
           >
-            <div className="max-w-[90rem] mx-auto px-2 sm:px-6 h-14 grid grid-cols-5 items-center gap-1 sm:gap-2">
+            <div className="max-w-[90rem] mx-auto px-2 sm:px-6 h-14 grid grid-cols-6 items-center gap-1 sm:gap-1.5">
               {/* Entry -> Light Blue (#00E5FF) */}
               <button
                 type="button"
@@ -5774,6 +6903,39 @@
                 <IconNavRecords size={16} className={activeMobilePage === 1 ? 'drop-shadow-[0_0_6px_rgba(255,106,0,0.85)]' : 'group-hover:drop-shadow-[0_0_5px_rgba(255,106,0,0.65)]'} />
                 <span className={`text-[9px] font-mono uppercase tracking-wider leading-none ${activeMobilePage === 1 ? 'font-bold text-glow-orange' : 'font-medium'}`}>
                   Records
+                </span>
+              </button>
+
+              {/* Train / Bus Subs -> Purple (#C084FC) */}
+              <button
+                type="button"
+                onClick={() => {
+                  if (isProfileLocked) {
+                    setActiveMobilePage(2);
+                    setProfileSavedNotice('Crew ID and First Name are mandatory');
+                    return;
+                  }
+                  setActiveMobilePage(4);
+                }}
+                style={
+                  activeMobilePage === 4
+                    ? {
+                        color: '#C084FC',
+                        borderColor: 'rgba(192, 132, 252, 0.78)',
+                        backgroundColor: 'rgba(192, 132, 252, 0.15)',
+                        boxShadow: '0 0 14px rgba(192, 132, 252, 0.28), inset 0 0 10px rgba(192, 132, 252, 0.12)'
+                      }
+                    : {
+                        color: 'rgba(192, 132, 252, 0.62)',
+                        borderColor: 'rgba(192, 132, 252, 0.2)',
+                        backgroundColor: 'rgba(3, 7, 18, 0.35)'
+                      }
+                }
+                className="group h-10 rounded-xl border flex flex-col items-center justify-center gap-0.5 transition-all duration-200 hover:!text-[#C084FC] hover:!border-[#C084FC]/60 hover:!bg-[#C084FC]/10 hover:shadow-[0_0_12px_rgba(192,132,252,0.22)] active:scale-95"
+              >
+                <IconNavTransit size={16} className={activeMobilePage === 4 ? 'drop-shadow-[0_0_6px_rgba(192,132,252,0.9)]' : 'group-hover:drop-shadow-[0_0_5px_rgba(192,132,252,0.7)]'} />
+                <span className={`text-[8.5px] font-mono uppercase tracking-tight leading-none truncate max-w-full px-0.5 ${activeMobilePage === 4 ? 'font-bold' : 'font-medium'}`}>
+                  Train / Bus Subs
                 </span>
               </button>
 
