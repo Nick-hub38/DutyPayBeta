@@ -370,8 +370,174 @@
       return inMorningPeak || inEveningPeak;
     };
 
+    const HHMM_STRICT_REGEX = /\b([01]?\d|2[0-3]):([0-5]\d)\b/;
+
+    const normalizeRosterDateStr = (rawDateCell) => {
+      const m = String(rawDateCell || '').match(/\b(0?[1-9]|[12]\d|3[01])\/(0?[1-9]|1[0-2])\/(20\d{2})\b/);
+      if (!m) return null;
+      const dStr = String(Number(m[1])).padStart(2, '0');
+      const mStr = String(Number(m[2])).padStart(2, '0');
+      return `${m[3]}-${mStr}-${dStr}`;
+    };
+
+    const parseCsvRowsWithMultiline = (rawCsv) => {
+      const rows = [];
+      let row = [];
+      let field = '';
+      let inQuotes = false;
+
+      for (let i = 0; i < rawCsv.length; i++) {
+        const ch = rawCsv[i];
+        if (inQuotes) {
+          if (ch === '"') {
+            if (rawCsv[i + 1] === '"') {
+              field += '"';
+              i++;
+            } else {
+              inQuotes = false;
+            }
+          } else {
+            field += ch;
+          }
+        } else if (ch === '"') {
+          inQuotes = true;
+        } else if (ch === ',') {
+          row.push(field);
+          field = '';
+        } else if (ch === '\n') {
+          row.push(field);
+          rows.push(row);
+          row = [];
+          field = '';
+        } else if (ch !== '\r') {
+          field += ch;
+        }
+      }
+      if (field.length > 0 || row.length > 0) {
+        row.push(field);
+        rows.push(row);
+      }
+      return rows;
+    };
+
+    const parseCommuteDaysFromRosterCsv = (rawCsvText, userBaseCode = '') => {
+      if (!rawCsvText || typeof rawCsvText !== 'string') return {};
+      const cleanedText = rawCsvText.replace(/^\uFEFF/, '');
+      const rows = parseCsvRowsWithMultiline(cleanedText);
+      const baseCode = String(userBaseCode || '').replace(/[^a-zA-Z]/g, '').toUpperCase().slice(0, 3);
+
+      let headerIdx = -1;
+      let dateColIdx = -1;
+      let reportColIdx = -1;
+      let debriefColIdx = -1;
+      let dutiesColIdx = -1;
+      let detailsColIdx = -1;
+
+      for (let i = 0; i < rows.length; i++) {
+        const lowerCols = rows[i].map((c) => String(c || '').trim().toLowerCase());
+        const rIdx = lowerCols.findIndex((c) => c === 'report times' || c.startsWith('report time'));
+        const dIdx = lowerCols.findIndex((c) => c === 'date');
+        if (rIdx !== -1 && dIdx !== -1) {
+          headerIdx = i;
+          dateColIdx = dIdx;
+          reportColIdx = rIdx;
+          debriefColIdx = lowerCols.findIndex((c) => c === 'debrief times' || c.startsWith('debrief time'));
+          dutiesColIdx = lowerCols.findIndex((c) => c === 'duties');
+          detailsColIdx = lowerCols.findIndex((c) => c === 'details');
+          if (detailsColIdx === -1 && rIdx > 0) {
+            detailsColIdx = rIdx - 1;
+          }
+          break;
+        }
+      }
+
+      if (headerIdx === -1 || reportColIdx === -1) return {};
+
+      const result = {};
+      for (let r = headerIdx + 1; r < rows.length; r++) {
+        const cols = rows[r];
+        if (!cols || cols.length <= reportColIdx) continue;
+
+        const dateStr = normalizeRosterDateStr(cols[dateColIdx]);
+        if (!dateStr) continue;
+
+        const reportCell = String(cols[reportColIdx] || '').trim();
+        const reportMatch = reportCell.match(HHMM_STRICT_REGEX);
+        if (!reportMatch) continue;
+
+        const timeInStr = reportMatch[0];
+        const debriefCell = debriefColIdx !== -1 ? String(cols[debriefColIdx] || '').trim() : '';
+        const debriefMatch = debriefCell.match(/\b([01]?\d|2[0-3]):([0-5]\d)\b/g);
+        const timeOutStr = debriefMatch && debriefMatch.length > 0 ? debriefMatch[debriefMatch.length - 1] : '';
+
+        const detailsCell = detailsColIdx !== -1 ? String(cols[detailsColIdx] || '').trim() : '';
+        const dutiesCell = dutiesColIdx !== -1 ? String(cols[dutiesColIdx] || '').trim() : '';
+        const detailsUpper = detailsCell.toUpperCase();
+        const dutiesUpper = dutiesCell.toUpperCase();
+
+        const rawSectorPairs = [...detailsUpper.matchAll(/\b([A-Z]{3})\s*[-–—\/>]\s*([A-Z]{3})\b/g)];
+        const filteredSectors = [];
+
+        rawSectorPairs.forEach((m) => {
+          const from = m[1];
+          const to = m[2];
+          if (baseCode && from === baseCode && to === baseCode) {
+            return;
+          }
+          if (baseCode && from === baseCode) {
+            filteredSectors.push(to);
+          } else if (baseCode && to === baseCode) {
+            filteredSectors.push(from);
+          } else {
+            filteredSectors.push(`${from}-${to}`);
+          }
+        });
+
+        const sectorCounts = [];
+        filteredSectors.forEach((sec) => {
+          const existing = sectorCounts.find((item) => item.code === sec);
+          if (existing) {
+            existing.count += 1;
+          } else {
+            sectorCounts.push({ code: sec, count: 1 });
+          }
+        });
+        const formattedFilteredSectors = sectorCounts.map((item) =>
+          item.count > 1 ? `${item.count}x ${item.code}` : item.code
+        );
+
+        const uniqueSectors =
+          rawSectorPairs.length > 0
+            ? formattedFilteredSectors.join(' / ')
+            : detailsCell
+                .split(/\r?\n/)
+                .map((line) => line.trim())
+                .filter(Boolean)
+                .join(' / ');
+
+        const dutyType = /\bCMU\b/.test(dutiesUpper) && !uniqueSectors
+          ? 'CMU'
+          : (uniqueSectors || 'FLIGHT');
+
+        result[dateStr] = {
+          dateStr,
+          dutyType,
+          sectors: uniqueSectors,
+          timeIn: timeInStr,
+          timeOut: timeOutStr
+        };
+      }
+
+      return result;
+    };
+
     const parseCommuteDaysFromRosterText = (rawText) => {
       if (!rawText || typeof rawText !== 'string') return {};
+      const csvParsed = parseCommuteDaysFromRosterCsv(rawText);
+      if (Object.keys(csvParsed).length > 0) {
+        return csvParsed;
+      }
+
       const lines = rawText
         .replace(/\r/g, '\n')
         .split('\n')
@@ -404,43 +570,28 @@
       const result = {};
       Object.entries(buckets).forEach(([dateStr, dayLines]) => {
         const block = dayLines.join(' ');
-        const upper = block.toUpperCase();
-
-        const isNonCommuteCode = /\b(D\/O|WFLY|LVE|CSBE)\b/.test(upper);
-        const hasFlightDuty = /\b(?:EJU|U2|EZY|EZS|DS|EC|KL|HV|TR)\s*\d{2,4}\b/.test(upper);
-        const hasAirportDuty = /\bCMU\b/.test(upper);
-
-        if (isNonCommuteCode && !hasFlightDuty && !hasAirportDuty) {
-          return;
-        }
-        if (!hasFlightDuty && !hasAirportDuty) {
-          return;
-        }
+        const reportMatch = block.match(HHMM_STRICT_REGEX);
+        if (!reportMatch) return;
 
         const timeTokens = [...block.matchAll(/\b([01]?\d|2[0-3]):([0-5]\d)\b/g)].map((tm) => tm[0]);
-        let timeInStr = timeTokens[0] || '';
-        let timeOutStr = '';
+        const timeInStr = reportMatch[0];
+        const timeOutStr = timeTokens.length >= 2 ? timeTokens[timeTokens.length - 1] : '';
+        const rawDutySource = typeof dutiesCell !== 'undefined' ? dutiesCell : block.toUpperCase();
+        const sectorMatches = [...rawDutySource.matchAll(/\b([A-Z]{3})\s*(?:[-–—\/>]|TO)\s*([A-Z]{3})\b/g)]
+          .map((m) => `${m[1]}-${m[2]}`);
+        const uniqueSectors = sectorMatches.length > 0
+          ? sectorMatches.join(' / ')
+          : ([...rawDutySource.matchAll(/\b(?:EJU|U2|EZY|EZS|DS|EC|KL|HV|TR)\s*\d{2,4}\b/g)]
+              .map((m) => m[0].replace(/\s+/g, ''))
+              .join(' / '));
+        const dutyType = /\bCMU\b/.test(rawDutySource) && !uniqueSectors
+          ? 'CMU'
+          : (uniqueSectors || 'FLIGHT');
 
-        if (hasAirportDuty && !hasFlightDuty) {
-          // e.g. CMU 08:00-17:00
-          const rangeMatch = block.match(/\b([01]?\d|2[0-3]:[0-5]\d)\s*[-–]\s*([01]?\d|2[0-3]:[0-5]\d)\b/);
-          if (rangeMatch) {
-            timeInStr = rangeMatch[1];
-            timeOutStr = rangeMatch[2];
-          } else if (timeTokens.length >= 2) {
-            timeInStr = timeTokens[0];
-            timeOutStr = timeTokens[timeTokens.length - 1];
-          }
-        } else if (timeTokens.length >= 2) {
-          // Report time is first HH:MM; Debrief time is final standalone HH:MM
-          timeInStr = timeTokens[0];
-          timeOutStr = timeTokens[timeTokens.length - 1];
-        }
-
-        const dutyType = hasFlightDuty ? 'FLIGHT' : 'CMU';
         result[dateStr] = {
           dateStr,
           dutyType,
+          sectors: uniqueSectors,
           timeIn: timeInStr,
           timeOut: timeOutStr
         };
@@ -1902,14 +2053,34 @@
         isAdminUnlocked ||
         adminPasswordDraft === ADMIN_ACCESS_PASSWORD;
 
+      const isValidBijzonderPercent = (val) => {
+        const trimmed = String(val ?? '').trim();
+        if (!trimmed || trimmed.endsWith('.')) return false;
+        const num = parseFloat(trimmed);
+        return Number.isFinite(num) && num >= 0 && num <= 100;
+      };
+
+      const isValidBaseCode = (val) => {
+        return /^[A-Z]{3}$/.test(String(val ?? '').trim().toUpperCase());
+      };
+
       const areDraftMandatoryFieldsFilled = useMemo(() => {
         return (
           isValidCrewId(profileCrewDraft) &&
           Boolean(String(profileData.firstName || '').trim()) &&
           isValidRole(profileData.role) &&
+          isValidBijzonderPercent(profileData.bijzonderPercent) &&
+          isValidBaseCode(profileData.baseCode) &&
           isAdminPasswordValid
         );
-      }, [profileCrewDraft, profileData.firstName, profileData.role, isAdminPasswordValid]);
+      }, [
+        profileCrewDraft,
+        profileData.firstName,
+        profileData.role,
+        profileData.bijzonderPercent,
+        profileData.baseCode,
+        isAdminPasswordValid
+      ]);
 
       const [hasSavedValidProfile, setHasSavedValidProfile] = useState(() => {
         return (
@@ -2020,6 +2191,7 @@
       const rosterPdfInputRef = useRef(null);
       const [isImportingRoster, setIsImportingRoster] = useState(false);
       const [rosterImportStatus, setRosterImportStatus] = useState('');
+      const [rosterCsvModal, setRosterCsvModal] = useState(null);
       const [rosterSchedule, setRosterSchedule] = useState(() => {
         try {
           const saved = localStorage.getItem(ROSTER_STORAGE_KEY);
@@ -2095,42 +2267,66 @@
         if (!file) return;
 
         setIsImportingRoster(true);
-        setRosterImportStatus('Reading roster PDF...');
+        const isCsvFile =
+          file.type === 'text/csv' ||
+          file.type === 'application/vnd.ms-excel' ||
+          /\.csv$/i.test(file.name || '');
+
+        setRosterImportStatus(isCsvFile ? 'Reading roster CSV...' : 'Reading roster PDF...');
 
         try {
-          const rawText = await extractTextFromPdfFile(file);
-          const parsed = parseRosterPdfText(
-            rawText,
-            profileData.baseCode || 'AMS',
-            yearVal,
-            monthVal
-          );
+          const rawText = isCsvFile
+            ? await file.text()
+            : await extractTextFromPdfFile(file);
 
-          const commuteDaysParsed = parseCommuteDaysFromRosterText(rawText);
+          const commuteDaysParsed = isCsvFile
+            ? parseCommuteDaysFromRosterCsv(rawText, profileData.baseCode)
+            : parseCommuteDaysFromRosterText(rawText);
+
           const commuteCount = Object.keys(commuteDaysParsed).length;
-          if (commuteCount > 0) {
-            setCommuteSchedule((prev) => ({
-              ...prev,
-              ...commuteDaysParsed
-            }));
-          }
+          setCommuteSchedule((prev) => ({
+            ...prev,
+            ...commuteDaysParsed
+          }));
 
-          if (parsed.daysCount > 0 || commuteCount > 0) {
-            setRosterSchedule((prev) => ({
-              ...prev,
-              ...parsed.scheduleByDate
-            }));
+          if (isCsvFile) {
+            const sortedDays = Object.values(commuteDaysParsed).sort((a, b) =>
+              a.dateStr.localeCompare(b.dateStr)
+            );
+            setRosterCsvModal({
+              fileName: file.name || 'roster.csv',
+              commuteCount,
+              days: sortedDays
+            });
             setRosterImportStatus(
-              `Loaded ${Math.max(parsed.daysCount, commuteCount)} commute day${
-                Math.max(parsed.daysCount, commuteCount) > 1 ? 's' : ''
-              }${parsed.monthYearLabel ? ` (${parsed.monthYearLabel})` : ''}`
+              commuteCount > 0
+                ? `Loaded ${commuteCount} commute day${commuteCount > 1 ? 's' : ''} from Report times`
+                : 'No rows with HH:MM Report times found in CSV'
             );
           } else {
-            setRosterImportStatus('No flying sectors or airport duties detected in PDF');
+            const parsed = parseRosterPdfText(
+              rawText,
+              profileData.baseCode || 'AMS',
+              yearVal,
+              monthVal
+            );
+            if (parsed.daysCount > 0 || commuteCount > 0) {
+              setRosterSchedule((prev) => ({
+                ...prev,
+                ...parsed.scheduleByDate
+              }));
+              setRosterImportStatus(
+                `Loaded ${Math.max(parsed.daysCount, commuteCount)} commute day${
+                  Math.max(parsed.daysCount, commuteCount) > 1 ? 's' : ''
+                }${parsed.monthYearLabel ? ` (${parsed.monthYearLabel})` : ''}`
+              );
+            } else {
+              setRosterImportStatus('No flying sectors or airport duties detected in PDF');
+            }
           }
         } catch (err) {
-          console.error('Roster PDF import error:', err);
-          setRosterImportStatus('Could not read roster PDF');
+          console.error('Roster import error:', err);
+          setRosterImportStatus(isCsvFile ? 'Could not read roster CSV' : 'Could not read roster PDF');
         } finally {
           setIsImportingRoster(false);
           if (rosterPdfInputRef.current) rosterPdfInputRef.current.value = '';
@@ -2141,6 +2337,13 @@
         setRosterSchedule({});
         setCommuteSchedule({});
         setRosterImportStatus('Roster data cleared');
+        setTimeout(() => setRosterImportStatus(''), 2500);
+      };
+
+      const handleClearCommuteDays = () => {
+        setCommuteSchedule({});
+        setRosterCsvModal(null);
+        setRosterImportStatus('Commute days cleared');
         setTimeout(() => setRosterImportStatus(''), 2500);
       };
 
@@ -4558,7 +4761,7 @@
                               type="button"
                               disabled={isSubmitting || hasAnyNonZeroEpos}
                               onClick={() => handleDirectNonSaleSave(btn.recordValue)}
-                              className="h-full border border-purple-400/35 hover:border-purple-300 bg-purple-500/10 hover:bg-purple-500/20 text-purple-200 hover:text-white text-[9px] font-bold uppercase tracking-wider rounded-lg transition-all active:scale-[0.98] disabled:opacity-25 disabled:pointer-events-none flex items-center justify-center text-center leading-tight px-1"
+                              className="h-full border border-white/25 hover:border-slate-300 bg-[#030712]/65 hover:bg-slate-400/25 text-slate-200 hover:text-slate-100 text-[9px] font-bold uppercase tracking-wider rounded-lg transition-all active:scale-[0.98] disabled:opacity-25 disabled:pointer-events-none flex items-center justify-center text-center leading-tight px-1"
                             >
                               {btn.label}
                             </button>
@@ -5270,7 +5473,7 @@
                         type="button"
                         disabled={isSubmitting}
                         onClick={resetFormInputs}
-                        className="col-span-1 h-full border border-rose-400/35 hover:border-rose-300/70 bg-rose-950/45 hover:bg-rose-900/55 text-rose-300/90 hover:text-rose-200 text-[10px] font-mono font-bold uppercase tracking-wider rounded-lg transition-all active:scale-[0.98] disabled:opacity-30 flex items-center justify-center gap-1 px-1.5"
+                        className="col-span-1 h-full border border-red-900/80 hover:border-red-700 bg-red-950/85 hover:bg-red-900/90 text-red-300 hover:text-red-100 text-[10px] font-mono font-bold uppercase tracking-wider rounded-lg transition-all active:scale-[0.98] disabled:opacity-30 flex items-center justify-center gap-1 px-1.5"
                       >
                         <IconRotateCcw size={12} />
                         <span>Start Over</span>
@@ -5580,13 +5783,13 @@
                     <div className="panel-bg rounded-xl p-3 relative overflow-hidden flex flex-col justify-between gap-1.5">
                       <div
                         aria-hidden="true"
-                        className="absolute top-0 left-0 w-1 h-full rounded-l-xl bg-white shadow-[0_0_8px_rgba(255,255,255,0.75)]"
+                        className="absolute top-0 left-0 w-1 h-full rounded-l-xl bg-white"
                       />
-                      <span className="text-[10px] uppercase tracking-wider text-white/80 font-semibold flex items-center gap-1">
+                      <span className="text-[10px] uppercase tracking-wider text-white font-semibold flex items-center gap-1">
                         <IconTotalLayers size={12} className="shrink-0 text-white" />
                         <span>Sector Pay Month</span>
                       </span>
-                      <div className="text-base sm:text-lg font-bold text-white text-glow-white font-numbers leading-none">
+                      <div className="text-base sm:text-lg font-bold text-white font-numbers leading-none">
                         {formatCurrency(stats.totalSectorPay)}
                       </div>
                     </div>
@@ -5594,13 +5797,13 @@
                     <div className="panel-bg rounded-xl p-3 relative overflow-hidden flex flex-col justify-between gap-1.5">
                       <div
                         aria-hidden="true"
-                        className="absolute top-0 left-0 w-1 h-full rounded-l-xl bg-white/70"
+                        className="absolute top-0 left-0 w-1 h-full rounded-l-xl bg-white"
                       />
-                      <span className="text-[10px] uppercase tracking-wider text-white/75 font-semibold flex items-center gap-1">
-                        <IconAverageTrend size={12} className="shrink-0 text-white/85" />
+                      <span className="text-[10px] uppercase tracking-wider text-white font-semibold flex items-center gap-1">
+                        <IconAverageTrend size={12} className="shrink-0 text-white" />
                         <span>Sector Pay Daily Avg</span>
                       </span>
-                      <div className="text-base sm:text-lg font-bold text-white/95 font-numbers leading-none">
+                      <div className="text-base sm:text-lg font-bold text-white font-numbers leading-none">
                         {formatCurrency(stats.avgSectorPay)}
                       </div>
                     </div>
@@ -5609,9 +5812,9 @@
                     <div className="panel-bg rounded-xl p-3 relative overflow-hidden flex flex-col justify-between gap-1.5">
                       <div
                         aria-hidden="true"
-                        className="absolute top-0 left-0 w-1 h-full rounded-l-xl bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.75)]"
+                        className="absolute top-0 left-0 w-1 h-full rounded-l-xl bg-amber-300"
                       />
-                      <span className="text-[10px] uppercase tracking-wider text-amber-300/90 font-semibold flex items-center gap-1">
+                      <span className="text-[10px] uppercase tracking-wider text-amber-300 font-semibold flex items-center gap-1">
                         <IconTotalLayers size={12} className="shrink-0 text-amber-300" />
                         <span>B &amp; A Month</span>
                       </span>
@@ -5623,13 +5826,13 @@
                     <div className="panel-bg rounded-xl p-3 relative overflow-hidden flex flex-col justify-between gap-1.5">
                       <div
                         aria-hidden="true"
-                        className="absolute top-0 left-0 w-1 h-full rounded-l-xl bg-amber-400/70"
+                        className="absolute top-0 left-0 w-1 h-full rounded-l-xl bg-amber-300"
                       />
-                      <span className="text-[10px] uppercase tracking-wider text-amber-300/80 font-semibold flex items-center gap-1">
-                        <IconAverageTrend size={12} className="shrink-0 text-amber-300/85" />
+                      <span className="text-[10px] uppercase tracking-wider text-amber-300 font-semibold flex items-center gap-1">
+                        <IconAverageTrend size={12} className="shrink-0 text-amber-300" />
                         <span>B &amp; A Daily Avg</span>
                       </span>
-                      <div className="text-base sm:text-lg font-bold text-amber-200 font-numbers leading-none">
+                      <div className="text-base sm:text-lg font-bold text-amber-300 font-numbers leading-none">
                         {formatCurrency(stats.avgBonuses)}
                       </div>
                     </div>
@@ -5638,13 +5841,13 @@
                     <div className="panel-bg rounded-xl p-3 relative overflow-hidden flex flex-col justify-between gap-1.5">
                       <div
                         aria-hidden="true"
-                        className="absolute top-0 left-0 w-1 h-full rounded-l-xl bg-[#00E5FF] shadow-[0_0_8px_#00E5FF]"
+                        className="absolute top-0 left-0 w-1 h-full rounded-l-xl bg-[#00E5FF]"
                       />
-                      <span className="text-[10px] uppercase tracking-wider text-[#00E5FF]/90 font-semibold flex items-center gap-1">
+                      <span className="text-[10px] uppercase tracking-wider text-[#00E5FF] font-semibold flex items-center gap-1">
                         <IconTotalLayers size={12} className="shrink-0 text-[#00E5FF]" />
                         <span>Comm Gross Month</span>
                       </span>
-                      <div className="text-base sm:text-lg font-bold text-[#00E5FF] text-glow-blue font-numbers leading-none">
+                      <div className="text-base sm:text-lg font-bold text-[#00E5FF] font-numbers leading-none">
                         {formatCurrency(stats.totalGross)}
                       </div>
                     </div>
@@ -5652,13 +5855,13 @@
                     <div className="panel-bg rounded-xl p-3 relative overflow-hidden flex flex-col justify-between gap-1.5">
                       <div
                         aria-hidden="true"
-                        className="absolute top-0 left-0 w-1 h-full rounded-l-xl bg-[#00E5FF]/70"
+                        className="absolute top-0 left-0 w-1 h-full rounded-l-xl bg-[#00E5FF]"
                       />
-                      <span className="text-[10px] uppercase tracking-wider text-[#00E5FF]/80 font-semibold flex items-center gap-1">
-                        <IconAverageTrend size={12} className="shrink-0 text-[#00E5FF]/85" />
+                      <span className="text-[10px] uppercase tracking-wider text-[#00E5FF] font-semibold flex items-center gap-1">
+                        <IconAverageTrend size={12} className="shrink-0 text-[#00E5FF]" />
                         <span>Comm Gross Daily Avg</span>
                       </span>
-                      <div className="text-base sm:text-lg font-bold text-[#00E5FF]/95 font-numbers leading-none">
+                      <div className="text-base sm:text-lg font-bold text-[#00E5FF] font-numbers leading-none">
                         {formatCurrency(stats.avgGross)}
                       </div>
                     </div>
@@ -5667,13 +5870,13 @@
                     <div className="panel-bg rounded-xl p-3 relative overflow-hidden flex flex-col justify-between gap-1.5">
                       <div
                         aria-hidden="true"
-                        className="absolute top-0 left-0 w-1 h-full rounded-l-xl bg-[#FF6A00] shadow-[0_0_8px_#FF6A00]"
+                        className="absolute top-0 left-0 w-1 h-full rounded-l-xl bg-[#FF6A00]"
                       />
-                      <span className="text-[10px] uppercase tracking-wider text-[#FF6A00]/90 font-semibold flex items-center gap-1">
+                      <span className="text-[10px] uppercase tracking-wider text-[#FF6A00] font-semibold flex items-center gap-1">
                         <IconTotalLayers size={12} className="shrink-0 text-[#FF6A00]" />
                         <span>Comm Net Month</span>
                       </span>
-                      <div className="text-base sm:text-lg font-bold text-[#FF6A00] text-glow-orange font-numbers leading-none">
+                      <div className="text-base sm:text-lg font-bold text-[#FF6A00] font-numbers leading-none">
                         {formatCurrency(stats.totalNet)}
                       </div>
                     </div>
@@ -5681,13 +5884,13 @@
                     <div className="panel-bg rounded-xl p-3 relative overflow-hidden flex flex-col justify-between gap-1.5">
                       <div
                         aria-hidden="true"
-                        className="absolute top-0 left-0 w-1 h-full rounded-l-xl bg-[#FF6A00]/70"
+                        className="absolute top-0 left-0 w-1 h-full rounded-l-xl bg-[#FF6A00]"
                       />
-                      <span className="text-[10px] uppercase tracking-wider text-[#FF6A00]/80 font-semibold flex items-center gap-1">
-                        <IconAverageTrend size={12} className="shrink-0 text-[#FF6A00]/85" />
+                      <span className="text-[10px] uppercase tracking-wider text-[#FF6A00] font-semibold flex items-center gap-1">
+                        <IconAverageTrend size={12} className="shrink-0 text-[#FF6A00]" />
                         <span>Comm Net Daily Avg</span>
                       </span>
-                      <div className="text-base sm:text-lg font-bold text-[#FF6A00]/95 font-numbers leading-none">
+                      <div className="text-base sm:text-lg font-bold text-[#FF6A00] font-numbers leading-none">
                         {formatCurrency(stats.avgNet)}
                       </div>
                     </div>
@@ -5851,18 +6054,19 @@
                           </select>
                         </div>
 
-                        <div className="bg-[#030712]/50 border border-[#00E5FF]/15 rounded-lg p-2 flex flex-col gap-0.5">
+                        <div className="bg-[#030712]/50 border border-[#00E5FF]/25 rounded-lg p-2 flex flex-col gap-0.5">
                           <label
                             htmlFor="profile-bijzonder-percent"
                             className="text-[10px] text-[#00E5FF] uppercase tracking-wider font-semibold"
                           >
-                            Bijzonder % <span className="text-gray-400">(Optional)</span>
+                            Bijzonder % <span className="text-[#FF6A00]">*</span>
                           </label>
-                          <div className="relative flex items-center h-[30px] bg-[#0F172A] border border-[#00E5FF]/20 focus-within:border-[#00E5FF] rounded-md px-2.5">
+                          <div className="relative flex items-center h-[30px] bg-[#0F172A] border border-[#00E5FF]/35 focus-within:border-[#00E5FF] rounded-md px-2.5">
                             <input
                               id="profile-bijzonder-percent"
                               type="text"
                               inputMode="decimal"
+                              required
                               value={profileData.bijzonderPercent}
                               onChange={(e) => {
                                 const cleaned = sanitizeDecimalInput(e.target.value);
@@ -5907,17 +6111,18 @@
                           </div>
                         </div>
 
-                        <div className="bg-[#030712]/50 border border-[#00E5FF]/15 rounded-lg p-2 flex flex-col gap-0.5">
+                        <div className="bg-[#030712]/50 border border-[#00E5FF]/25 rounded-lg p-2 flex flex-col gap-0.5">
                           <label
                             htmlFor="profile-base-code"
                             className="text-[10px] text-[#00E5FF] uppercase tracking-wider font-semibold"
                           >
-                            Base <span className="text-gray-400">(Optional)</span>
+                            Base <span className="text-[#FF6A00]">*</span>
                           </label>
                           <input
                             id="profile-base-code"
                             type="text"
                             maxLength={3}
+                            required
                             value={profileData.baseCode}
                             onChange={(e) => {
                               const cleaned = e.target.value.replace(/[^a-zA-Z]/g, '').toUpperCase().slice(0, 3);
@@ -5926,7 +6131,7 @@
                               if (profileSavedNotice) setProfileSavedNotice('');
                             }}
                             placeholder="Your 3-letter base code"
-                            className={`h-[30px] bg-[#0F172A] border border-[#00E5FF]/20 focus:border-[#00E5FF] rounded-md px-2.5 text-sm text-white outline-none ${
+                            className={`h-[30px] bg-[#0F172A] border border-[#00E5FF]/35 focus:border-[#00E5FF] rounded-md px-2.5 text-sm text-white outline-none ${
                               profileData.baseCode ? 'uppercase' : 'normal-case'
                             }`}
                           />
@@ -5959,7 +6164,7 @@
                           <span className="text-[11px] font-mono text-[#00FF87]">{profileSavedNotice}</span>
                         ) : (
                           <span className="text-[10px] font-mono text-gray-400">
-                            Crew ID, First Name, and Role are required
+                            Crew ID, First Name, Role, Bijzonder %, and 3-letter Base are required
                           </span>
                         )}
 
@@ -5982,22 +6187,22 @@
                     />
                     <div className="flex items-center justify-between gap-2 mb-1.5">
                       <span className="text-xs font-mono uppercase tracking-widest text-[#C084FC] font-semibold">
-                        Monthly Roster Import (PDF)
+                        Monthly Roster Import (CSV / PDF)
                       </span>
                       <span className="text-[10px] font-mono text-[#00E5FF]/70 uppercase">
-                        {Object.keys(rosterSchedule).length} Days Loaded
+                        {Object.keys(commuteSchedule).length} Commute Days
                       </span>
                     </div>
 
                     <p className="text-[11px] font-mono text-gray-300 leading-snug mb-2">
-                      Upload your monthly roster PDF to automatically pre-fill flying days, sector counts, and route distance tiers when you select each date in Step 1.
+                      Upload your roster CSV (uses rows with a <span className="text-[#00E5FF]">Report times</span> <span className="text-[#00E5FF]">HH:MM</span> value for commute days) or roster PDF.
                     </p>
 
                     <div className="flex items-center justify-between gap-2 flex-wrap">
                       <input
                         ref={rosterPdfInputRef}
                         type="file"
-                        accept="application/pdf,.pdf"
+                        accept=".csv,text/csv,application/pdf,.pdf"
                         onChange={handleImportRosterPdf}
                         className="hidden"
                       />
@@ -6010,27 +6215,58 @@
                         )}
                       </div>
 
-                      <div className="flex items-center gap-2 ml-auto shrink-0">
-                        {Object.keys(rosterSchedule).length > 0 && (
+                      <div className="flex flex-col items-end gap-1.5 ml-auto shrink-0">
+                        <div className="flex items-center gap-2">
+                          {Object.keys(rosterSchedule).length > 0 && (
+                            <button
+                              type="button"
+                              onClick={handleClearRosterSchedule}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-red-500/10 hover:bg-red-500/20 border border-red-500/35 text-red-400 text-[10px] font-mono uppercase tracking-wider transition-all"
+                            >
+                              <IconTrash size={11} />
+                              <span>Clear</span>
+                            </button>
+                          )}
+
                           <button
                             type="button"
-                            onClick={handleClearRosterSchedule}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-red-500/10 hover:bg-red-500/20 border border-red-500/35 text-red-400 text-[10px] font-mono uppercase tracking-wider transition-all"
+                            disabled={isImportingRoster}
+                            onClick={() => rosterPdfInputRef.current?.click()}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#C084FC]/15 hover:bg-[#C084FC]/25 border border-[#C084FC]/60 text-[#C084FC] shadow-[0_0_12px_rgba(192,132,252,0.3)] hover:shadow-[0_0_16px_rgba(192,132,252,0.5)] text-[10px] font-mono font-bold uppercase tracking-wider transition-all disabled:opacity-40"
                           >
-                            <IconTrash size={11} />
-                            <span>Clear</span>
+                            <IconUpload size={12} />
+                            <span>{isImportingRoster ? 'Importing PDF...' : 'Import Roster PDF'}</span>
                           </button>
-                        )}
+                        </div>
 
-                        <button
-                          type="button"
-                          disabled={isImportingRoster}
-                          onClick={() => rosterPdfInputRef.current?.click()}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#C084FC]/15 hover:bg-[#C084FC]/25 border border-[#C084FC]/60 text-[#C084FC] shadow-[0_0_12px_rgba(192,132,252,0.3)] hover:shadow-[0_0_16px_rgba(192,132,252,0.5)] text-[10px] font-mono font-bold uppercase tracking-wider transition-all disabled:opacity-40"
-                        >
-                          <IconUpload size={12} />
-                          <span>{isImportingRoster ? 'Importing PDF...' : 'Import Roster PDF'}</span>
-                        </button>
+                        {Object.keys(commuteSchedule).length > 0 && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const sortedDays = Object.values(commuteSchedule).sort((a, b) =>
+                                  a.dateStr.localeCompare(b.dateStr)
+                                );
+                                setRosterCsvModal((prev) => ({
+                                  fileName: prev?.fileName || 'Saved Commute Schedule',
+                                  commuteCount: sortedDays.length,
+                                  days: sortedDays
+                                }));
+                              }}
+                              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[#00E5FF]/10 hover:bg-[#00E5FF]/20 border border-[#00E5FF]/40 text-[#00E5FF] text-[10px] font-mono uppercase tracking-wider transition-all"
+                            >
+                              <span>View Imported CSV ({Object.keys(commuteSchedule).length})</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={handleClearCommuteDays}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-red-500/10 hover:bg-red-500/20 border border-red-500/35 text-red-400 text-[10px] font-mono uppercase tracking-wider transition-all"
+                            >
+                              <IconTrash size={11} />
+                              <span>Clear Commute Days</span>
+                            </button>
+                          </>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -6615,6 +6851,34 @@
                       </div>
                     )}
 
+                    {/* FEEDBACK CARD (GREEN CUES) */}
+                    <div className="panel-bg rounded-xl p-4 sm:p-5 relative overflow-hidden border border-[#00FF87]/25">
+                      <div
+                        aria-hidden="true"
+                        className="absolute top-0 left-0 w-1 h-full rounded-l-xl bg-[#00FF87] shadow-[0_0_10px_#00FF87] pointer-events-none"
+                      />
+                      <div className="flex items-center justify-between gap-3">
+                        <div className="flex flex-col gap-0.5 min-w-0">
+                          <span className="text-xs font-mono uppercase tracking-widest text-[#00FF87] text-glow-green font-semibold">
+                            Crew Feedback
+                          </span>
+                          <span className="text-[11px] font-mono text-gray-300">
+                            Send a bug report, suggestion, or message to the developer
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={handleOpenFeedback}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#00FF87]/15 hover:bg-[#00FF87]/25 border border-[#00FF87]/50 text-[#00FF87] text-[10px] font-mono font-bold uppercase tracking-wider transition-all active:scale-95 shrink-0 shadow-[0_0_12px_rgba(0,255,135,0.2)]"
+                        >
+                          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                            <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+                          </svg>
+                          <span>Feedback</span>
+                        </button>
+                      </div>
+                    </div>
+
                     {/* UNREAD NOTIFICATIONS CARD (YELLOW CUES) */}
                     <div className="panel-bg rounded-xl p-4 sm:p-5 relative overflow-hidden border border-[#FBBF24]/25">
                       <div
@@ -6755,6 +7019,201 @@
             </div>
           </div>
 
+          {rosterCsvModal && (
+            <div
+              onClick={() => setRosterCsvModal(null)}
+              role="dialog"
+              aria-modal="true"
+              aria-label="Imported Roster CSV Data"
+              style={{
+                paddingTop: 'calc(env(safe-area-inset-top, 0px) + 2.5rem)',
+                paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 1.5rem)'
+              }}
+              className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center px-4 overflow-y-auto"
+            >
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="w-full max-w-lg max-h-[82dvh] bg-[#0F172A] border border-[#C084FC]/50 rounded-2xl p-4 sm:p-5 shadow-[0_0_32px_rgba(192,132,252,0.28)] flex flex-col gap-3"
+              >
+                <div className="flex items-start justify-between gap-2.5 border-b border-white/10 pb-2.5">
+                  <div className="flex flex-col gap-0.5 min-w-0">
+                    <span className="text-xs font-mono uppercase tracking-widest text-[#C084FC] font-bold">
+                      Imported Roster CSV
+                    </span>
+                    <span className="text-[11px] font-mono text-gray-300 truncate">
+                      {rosterCsvModal.fileName} • {rosterCsvModal.commuteCount} Commute Day
+                      {rosterCsvModal.commuteCount === 1 ? '' : 's'}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {(() => {
+                      const totalSectors = (rosterCsvModal.days || []).reduce((sum, entry) => {
+                        const rosterDay = rosterSchedule[entry.dateStr];
+                        const label =
+                          entry.sectors ||
+                          rosterDay?.legSummary ||
+                          rosterDay?.sectorCode ||
+                          '';
+                        if (!label) return sum;
+                        const parts = String(label)
+                          .split('/')
+                          .map((p) => p.trim())
+                          .filter(Boolean);
+                        const dayTotal = parts.reduce((acc, part) => {
+                          const multMatch = part.match(/^(\d+)\s*[x×]\s*(.+)$/i);
+                          if (multMatch) {
+                            return acc + (parseInt(multMatch[1], 10) || 0);
+                          }
+                          if (/^(?:no\s+flights|cmu|flight|d\/o|day\s*off|stby|adty|annual\s+leave)$/i.test(part)) {
+                            return acc;
+                          }
+                          if (/^[A-Z]{3}(?:\s*[-–—]\s*[A-Z]{3})?$/i.test(part)) {
+                            return acc + 1;
+                          }
+                          return acc;
+                        }, 0);
+                        return sum + dayTotal;
+                      }, 0);
+
+                      return (
+                        <span className="px-2.5 py-1 rounded-lg bg-[#C084FC]/15 border border-[#C084FC]/60 text-[#E9D5FF] text-[10px] font-mono font-bold uppercase tracking-wider shadow-[0_0_12px_rgba(192,132,252,0.28)] whitespace-nowrap">
+                          Total Sectors: {totalSectors}
+                        </span>
+                      );
+                    })()}
+                    <button
+                      type="button"
+                      onClick={() => setRosterCsvModal(null)}
+                      className="text-gray-300 hover:text-white p-1.5 rounded-lg bg-white/5 hover:bg-white/15 border border-white/15 transition-colors shrink-0"
+                      aria-label="Close imported roster CSV modal"
+                      title="Close"
+                    >
+                      <IconX size={14} />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="overflow-y-auto pr-1 flex flex-col gap-1.5 text-xs font-mono">
+                  {rosterCsvModal.days.length === 0 ? (
+                    <div className="py-8 text-center text-gray-400">
+                      No rows with valid <span className="text-[#00E5FF]">Report times</span> (HH:MM) were found in this CSV.
+                    </div>
+                  ) : (
+                    rosterCsvModal.days.map((entry) => {
+                      const inMins = parseTimeToMinutes(entry.timeIn);
+                      const outMins = parseTimeToMinutes(entry.timeOut);
+                      const outPeak = isPeakCommuteTime(entry.dateStr, inMins);
+                      const retPeak = isPeakCommuteTime(entry.dateStr, outMins);
+                      const rosterDay = rosterSchedule[entry.dateStr];
+                      const sectorsLabel =
+                        entry.sectors ||
+                        rosterDay?.legSummary ||
+                        rosterDay?.sectorCode ||
+                        (entry.dutyType && entry.dutyType !== 'FLIGHT' ? entry.dutyType : 'No flights');
+
+                      const updateCommuteTimeField = (field, rawVal) => {
+                        const cleaned = rawVal.replace(/[^0-9:]/g, '').slice(0, 5);
+                        setCommuteSchedule((prev) => {
+                          const existing = prev[entry.dateStr] || entry;
+                          return {
+                            ...prev,
+                            [entry.dateStr]: {
+                              ...existing,
+                              [field]: cleaned
+                            }
+                          };
+                        });
+                        setRosterCsvModal((prev) => {
+                          if (!prev) return null;
+                          return {
+                            ...prev,
+                            days: prev.days.map((d) =>
+                              d.dateStr === entry.dateStr ? { ...d, [field]: cleaned } : d
+                            )
+                          };
+                        });
+                      };
+
+                      const normalizeTimeOnBlur = (field, currentVal) => {
+                        const match = String(currentVal || '').trim().match(/^([01]?\d|2[0-3]):([0-5]\d)$/);
+                        if (!match) return;
+                        const formatted = `${String(Number(match[1])).padStart(2, '0')}:${match[2]}`;
+                        updateCommuteTimeField(field, formatted);
+                      };
+
+                      return (
+                        <div
+                          key={entry.dateStr}
+                          className="p-2.5 rounded-xl bg-[#030712]/75 border border-[#00E5FF]/20 flex flex-wrap items-center justify-between gap-2"
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="text-xs font-numbers font-bold text-[#00E5FF] shrink-0">
+                              {(() => {
+                                const parts = String(entry.dateStr || '').split('-');
+                                if (parts.length === 3) {
+                                  const d = String(Number(parts[2])).padStart(2, '0');
+                                  const mIdx = Number(parts[1]) - 1;
+                                  const mAbbr = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][mIdx];
+                                  if (mAbbr) return `${d}-${mAbbr}`;
+                                }
+                                return entry.dateStr;
+                              })()}
+                            </span>
+                            <span className="px-1.5 py-0.5 rounded bg-[#C084FC]/15 border border-[#C084FC]/40 text-[#E9D5FF] text-[9px] uppercase font-bold truncate max-w-[190px]">
+                              {sectorsLabel}
+                            </span>
+                          </div>
+
+                          <div className="flex items-center gap-2 text-[11px] font-numbers shrink-0">
+                            <label className="inline-flex items-center gap-1 text-[#00FF87]">
+                              <span>In:</span>
+                              <input
+                                type="text"
+                                inputMode="numeric"
+                                placeholder="--:--"
+                                aria-label={`Time in for ${entry.dateStr}`}
+                                value={entry.timeIn || ''}
+                                onChange={(e) => updateCommuteTimeField('timeIn', e.target.value)}
+                                onBlur={(e) => normalizeTimeOnBlur('timeIn', e.target.value)}
+                                className="w-[52px] h-6 px-1.5 rounded bg-[#0F172A] border border-[#00FF87]/35 focus:border-[#00FF87] text-[11px] font-numbers font-bold text-[#00FF87] text-center outline-none"
+                              />
+                              {outPeak && (
+                                <span className="text-[9px] font-mono uppercase text-[#FF6A00]">
+                                  Peak
+                                </span>
+                              )}
+                            </label>
+
+                            <span className="text-gray-500">•</span>
+
+                            <label className="inline-flex items-center gap-1 text-gray-200">
+                              <span>Out:</span>
+                              <input
+                                type="text"
+                                inputMode="numeric"
+                                placeholder="--:--"
+                                aria-label={`Time out for ${entry.dateStr}`}
+                                value={entry.timeOut || ''}
+                                onChange={(e) => updateCommuteTimeField('timeOut', e.target.value)}
+                                onBlur={(e) => normalizeTimeOnBlur('timeOut', e.target.value)}
+                                className="w-[52px] h-6 px-1.5 rounded bg-[#0F172A] border border-white/25 focus:border-[#00E5FF] text-[11px] font-numbers font-bold text-white text-center outline-none"
+                              />
+                              {retPeak && (
+                                <span className="text-[9px] font-mono uppercase text-[#FF6A00]">
+                                  Peak
+                                </span>
+                              )}
+                            </label>
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
           {isFeedbackOpen && (
             <div
               onClick={() => setIsFeedbackOpen(false)}
@@ -6839,7 +7298,7 @@
             className="fixed bottom-0 inset-x-0 z-40 bg-[#060B18]/95 backdrop-blur-md border-t border-white/10 shadow-[0_-8px_28px_rgba(0,0,0,0.75)]"
             style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
           >
-            <div className="max-w-[90rem] mx-auto px-2 sm:px-6 h-14 grid grid-cols-6 items-center gap-1 sm:gap-1.5">
+            <div className="max-w-[90rem] mx-auto px-2 sm:px-6 h-14 grid grid-cols-5 items-center gap-1 sm:gap-1.5">
               {/* Entry -> Light Blue (#00E5FF) */}
               <button
                 type="button"
@@ -6936,34 +7395,6 @@
                 <IconNavTransit size={16} className={activeMobilePage === 4 ? 'drop-shadow-[0_0_6px_rgba(192,132,252,0.9)]' : 'group-hover:drop-shadow-[0_0_5px_rgba(192,132,252,0.7)]'} />
                 <span className={`text-[8.5px] font-mono uppercase tracking-tight leading-none truncate max-w-full px-0.5 ${activeMobilePage === 4 ? 'font-bold' : 'font-medium'}`}>
                   Train / Bus Subs
-                </span>
-              </button>
-
-              {/* Feedback -> Green (#00FF87) */}
-              <button
-                type="button"
-                onClick={handleOpenFeedback}
-                style={
-                  isFeedbackOpen
-                    ? {
-                        color: '#00FF87',
-                        borderColor: 'rgba(0, 255, 135, 0.75)',
-                        backgroundColor: 'rgba(0, 255, 135, 0.14)',
-                        boxShadow: '0 0 14px rgba(0, 255, 135, 0.28), inset 0 0 10px rgba(0, 255, 135, 0.12)'
-                      }
-                    : {
-                        color: 'rgba(0, 255, 135, 0.58)',
-                        borderColor: 'rgba(0, 255, 135, 0.18)',
-                        backgroundColor: 'rgba(3, 7, 18, 0.35)'
-                      }
-                }
-                className="group h-10 rounded-xl border flex flex-col items-center justify-center gap-0.5 transition-all duration-200 hover:!text-[#00FF87] hover:!border-[#00FF87]/55 hover:!bg-[#00FF87]/10 hover:shadow-[0_0_12px_rgba(0,255,135,0.2)] active:scale-95"
-              >
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={isFeedbackOpen ? 'drop-shadow-[0_0_6px_rgba(0,255,135,0.85)]' : 'group-hover:drop-shadow-[0_0_5px_rgba(0,255,135,0.65)]'}>
-                  <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-                </svg>
-                <span className={`text-[9px] font-mono uppercase tracking-wider leading-none ${isFeedbackOpen ? 'font-bold text-glow-green' : 'font-medium'}`}>
-                  Feedback
                 </span>
               </button>
 
