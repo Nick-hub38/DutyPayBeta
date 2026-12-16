@@ -15,7 +15,6 @@
   <script src="https://unpkg.com/react-dom@18.2.0/umd/react-dom.production.min.js" crossorigin></script>
   <script src="https://unpkg.com/@babel/standalone@7.24.7/babel.min.js" crossorigin></script>
   <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js" crossorigin></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" crossorigin></script>
   <style>
     @import url('https://fonts.googleapis.com/css2?family=Montserrat:wght@300;400;600;700&display=swap');
 
@@ -947,264 +946,6 @@
       };
     };
 
-    const AIRPORT_TIER_BY_IATA = {
-      AMS: 'Short', RTM: 'Short', EIN: 'Short', BRU: 'Short', ANR: 'Short', LUX: 'Short',
-      LHR: 'Short', LGW: 'Short', STN: 'Short', LTN: 'Short', LCY: 'Short', SEN: 'Short',
-      MAN: 'Short', BHX: 'Short', BRS: 'Short', NCL: 'Short', LBA: 'Short', EMA: 'Short',
-      SOU: 'Short', NWI: 'Short', HUY: 'Short', MME: 'Short', LPL: 'Short',
-      CDG: 'Short', ORY: 'Short', BVA: 'Short', LIL: 'Short', NTE: 'Short', RNS: 'Short',
-      FRA: 'Short', DUS: 'Short', CGN: 'Short', HAM: 'Short', HAJ: 'Short', BRE: 'Short',
-      STR: 'Short', MUC: 'Short', NUE: 'Short', BER: 'Short', LEJ: 'Short', DRS: 'Short',
-      ZRH: 'Short', BSL: 'Short', GVA: 'Short', BLL: 'Short', CPH: 'Short', AAR: 'Short',
-      EDI: 'Short', GLA: 'Short', ABZ: 'Medium', INV: 'Medium', BFS: 'Medium', BHD: 'Medium',
-      DUB: 'Medium', ORK: 'Medium', SNN: 'Medium', NOC: 'Medium',
-      OSL: 'Medium', BGO: 'Medium', SVG: 'Medium', TRD: 'Medium', GOT: 'Medium', ARN: 'Medium',
-      MMX: 'Medium', NYO: 'Medium',
-      PRG: 'Short', VIE: 'Medium', SZG: 'Medium', INN: 'Short', GRZ: 'Medium',
-      WAW: 'Medium', KRK: 'Medium', GDN: 'Medium', WRO: 'Medium', KTW: 'Medium', POZ: 'Medium',
-      BUD: 'Medium', ZAG: 'Medium', SPU: 'Medium', DBV: 'Medium', PUY: 'Medium', LJU: 'Medium',
-      BEG: 'Medium',
-      MXP: 'Medium', LIN: 'Medium', BGY: 'Medium', VCE: 'Medium', TSF: 'Medium', BLQ: 'Medium',
-      FLR: 'Medium', PSA: 'Medium', TRN: 'Medium', GOA: 'Medium', VRN: 'Medium', FCO: 'Medium',
-      CIA: 'Medium', NAP: 'Medium', BRI: 'Medium', BDS: 'Medium', OLB: 'Medium', CAG: 'Medium',
-      AHO: 'Medium', PMO: 'Medium', CTA: 'Medium',
-      NCE: 'Medium', MRS: 'Medium', LYS: 'Medium', TLS: 'Medium', BOD: 'Medium', MPL: 'Medium',
-      BIQ: 'Medium', AJA: 'Medium', BIA: 'Medium', FSC: 'Medium',
-      BCN: 'Medium', GRO: 'Medium', REU: 'Medium', VLC: 'Medium', ALC: 'Medium', PMI: 'Medium',
-      IBZ: 'Medium', MAH: 'Medium', MAD: 'Medium', BIO: 'Medium', SDR: 'Medium', OVD: 'Medium',
-      SCQ: 'Medium', VGO: 'Medium', ZAZ: 'Medium',
-      AGP: 'Long', SVQ: 'Medium', XRY: 'Long', GRX: 'Long', LEI: 'Long', RMU: 'Long',
-      LIS: 'Medium', OPO: 'Long', FAO: 'Long',
-      ATH: 'Long', SKG: 'Long', CFU: 'Medium', ZTH: 'Long', EFL: 'Long', PVK: 'Long',
-      JMK: 'Long', JTR: 'Long', HER: 'Long', CHQ: 'Long', RHO: 'Long', KGS: 'Long',
-      OTP: 'Long', SOF: 'Long', VAR: 'Long', BOJ: 'Long', TIA: 'Long', SKP: 'Long',
-      HEL: 'Long', TLL: 'Long', RIX: 'Long', VNO: 'Long', TMP: 'Long', TKU: 'Long',
-      KEF: 'Long', RAK: 'Long', CMN: 'Long', AGA: 'Long', TNG: 'Long', FEZ: 'Long',
-      TUN: 'Long', DJE: 'Long',
-      FNC: 'Extra Long', PXO: 'Extra Long', PDL: 'Extra Long', TER: 'Extra Long',
-      LPA: 'Extra Long', TFS: 'Extra Long', TFN: 'Extra Long', ACE: 'Extra Long',
-      FUE: 'Extra Long', SPC: 'Extra Long',
-      LCA: 'Extra Long', PFO: 'Extra Long', AYT: 'Extra Long', DLM: 'Extra Long',
-      BJV: 'Extra Long', ADB: 'Extra Long', IST: 'Extra Long', SAW: 'Extra Long',
-      TLV: 'Extra Long', AMM: 'Extra Long',
-      TOS: 'Long', RVN: 'Long', KTT: 'Extra Long', IVL: 'Extra Long',
-      HRG: 'Ultra Long', SSH: 'Ultra Long', RMF: 'Ultra Long', CAI: 'Ultra Long',
-      SID: 'Ultra Long', BVC: 'Ultra Long', RAI: 'Ultra Long',
-      DXB: 'Ultra Long', AUH: 'Ultra Long', DOH: 'Ultra Long',
-      BJL: 'Ultra Long', DKR: 'Ultra Long'
-    };
-
-    const ROSTER_NON_AIRPORT_TOKENS = new Set([
-      'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN',
-      'JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC',
-      'OFF', 'DAY', 'STB', 'SBY', 'ADY', 'ADT', 'LVE', 'ANN', 'VAC', 'SCK', 'SIC',
-      'TRN', 'SIM', 'GND', 'RST', 'RES', 'FLT', 'DEP', 'ARR', 'STD', 'STA', 'UTC', 'LOC',
-      'CREW', 'DUTY', 'BASE', 'PAGE', 'TOTAL', 'HRS', 'MIN', 'ACT', 'BLK', 'FDP', 'CHK',
-      'OUT', 'NEW', 'OLD', 'END', 'ALL', 'FOR', 'THE', 'AND', 'PER', 'MAX',
-      'EUR', 'EZY', 'EJU', 'EZS', 'KLM', 'TRA', 'HV', 'U2', 'DS', 'EC', 'CM', 'FA', 'SCC', 'CC1', 'CC2', 'CC3', 'CC4', 'CC5'
-    ]);
-
-    const inferTierFromLegs = (legs, baseCode = 'AMS') => {
-      const home = String(baseCode || 'AMS').toUpperCase();
-      for (const leg of legs) {
-        const dest = leg.to && leg.to !== home ? leg.to : leg.from && leg.from !== home ? leg.from : leg.to || leg.from;
-        if (dest && AIRPORT_TIER_BY_IATA[dest]) {
-          return AIRPORT_TIER_BY_IATA[dest];
-        }
-      }
-      return 'Medium';
-    };
-
-    const parseRosterPdfText = (
-      rawText,
-      userBaseCode = 'AMS',
-      targetYearHint = new Date().getFullYear(),
-      targetMonthHint = new Date().getMonth() + 1
-    ) => {
-      if (!rawText || typeof rawText !== 'string') {
-        return { scheduleByDate: {}, monthYearLabel: '', daysCount: 0 };
-      }
-
-      const cleanText = rawText.replace(/\r/g, '\n');
-      const upperAll = cleanText.toUpperCase();
-
-      const monthMap = {
-        JAN: 1, JANUARY: 1, FEB: 2, FEBRUARY: 2, MAR: 3, MARCH: 3,
-        APR: 4, APRIL: 4, MAY: 5, JUN: 6, JUNE: 6, JUL: 7, JULY: 7,
-        AUG: 8, AUGUST: 8, SEP: 9, SEPT: 9, SEPTEMBER: 9,
-        OCT: 10, OCTOBER: 10, NOV: 11, NOVEMBER: 11, DEC: 12, DECEMBER: 12
-      };
-
-      let detectedYear = targetYearHint;
-      let detectedMonth = targetMonthHint;
-
-      const headerMonthYearMatch = upperAll.match(
-        /\b(JANUARY|FEBRUARY|MARCH|APRIL|MAY|JUNE|JULY|AUGUST|SEPTEMBER|OCTOBER|NOVEMBER|DECEMBER|JAN|FEB|MAR|APR|JUN|JUL|AUG|SEP|SEPT|OCT|NOV|DEC)[\s\-\/,]+(20\d{2})\b/
-      );
-      if (headerMonthYearMatch) {
-        detectedMonth = monthMap[headerMonthYearMatch[1]] || detectedMonth;
-        detectedYear = Number(headerMonthYearMatch[2]) || detectedYear;
-      } else {
-        const isoYearMonthMatch = upperAll.match(/\b(20\d{2})[\-\/](0[1-9]|1[0-2])\b/);
-        if (isoYearMonthMatch) {
-          detectedYear = Number(isoYearMonthMatch[1]);
-          detectedMonth = Number(isoYearMonthMatch[2]);
-        } else {
-          const dmyMatch = upperAll.match(/\b\d{1,2}[\-\/](0[1-9]|1[0-2])[\-\/](20\d{2})\b/);
-          if (dmyMatch) {
-            detectedMonth = Number(dmyMatch[1]);
-            detectedYear = Number(dmyMatch[2]);
-          }
-        }
-      }
-
-      const lines = cleanText
-        .split('\n')
-        .map((l) => l.trim())
-        .filter(Boolean);
-
-      const dayBuckets = {};
-      let activeDayKey = null;
-
-      const dayStartRegex = /^(?:(?:MON|TUE|WED|THU|FRI|SAT|SUN)\s+)?(0?[1-9]|[12]\d|3[01])(?:[\s\/\-\.](?:0?[1-9]|1[0-2]|JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)(?:[\s\/\-\.]20\d{2})?|\s+(?:MON|TUE|WED|THU|FRI|SAT|SUN))\b(.*)$/i;
-
-      lines.forEach((line) => {
-        const m = line.match(dayStartRegex);
-        if (m) {
-          const dayNum = Number(m[1]);
-          const lineUpper = line.toUpperCase();
-          let lineMonth = detectedMonth;
-          for (const [mName, mNum] of Object.entries(monthMap)) {
-            if (new RegExp(`\\b${mName}\\b`).test(lineUpper)) {
-              lineMonth = mNum;
-              break;
-            }
-          }
-          const dateStr = `${detectedYear}-${String(lineMonth).padStart(2, '0')}-${String(dayNum).padStart(2, '0')}`;
-          activeDayKey = dateStr;
-          if (!dayBuckets[dateStr]) dayBuckets[dateStr] = [];
-          if (m[2] && m[2].trim()) {
-            dayBuckets[dateStr].push(m[2].trim());
-          }
-        } else if (activeDayKey) {
-          if (/^(TOTAL|SUMMARY|PAGE\s+\d|PRINTED|LEGEND|BLOCK\s+HOURS|DUTY\s+HOURS)/i.test(line)) {
-            activeDayKey = null;
-          } else {
-            dayBuckets[activeDayKey].push(line);
-          }
-        }
-      });
-
-      const scheduleByDate = {};
-      const homeBase = String(userBaseCode || 'AMS').toUpperCase();
-
-      Object.entries(dayBuckets).forEach(([dateStr, dayLines]) => {
-        const joined = dayLines.join(' ');
-        const upper = joined.toUpperCase();
-        const legs = [];
-
-        const pairRegex = /\b([A-Z]{3})\s*(?:[-–—\/>]|TO)\s*([A-Z]{3})\b/g;
-        let pm;
-        while ((pm = pairRegex.exec(upper)) !== null) {
-          const from = pm[1];
-          const to = pm[2];
-          if (
-            from !== to &&
-            !ROSTER_NON_AIRPORT_TOKENS.has(from) &&
-            !ROSTER_NON_AIRPORT_TOKENS.has(to) &&
-            (AIRPORT_TIER_BY_IATA[from] || AIRPORT_TIER_BY_IATA[to] || from === homeBase || to === homeBase)
-          ) {
-            legs.push({ from, to });
-          }
-        }
-
-        if (legs.length === 0) {
-          const flightLineRegex = /\b(?:U2|EJU|EZY|EZS|DS|EC|HV|KL|TR)?\s*\d{3,4}\b[^A-Z\n]{0,18}\b([A-Z]{3})\b[^A-Z\n]{1,18}\b([A-Z]{3})\b/g;
-          let fm;
-          while ((fm = flightLineRegex.exec(upper)) !== null) {
-            const from = fm[1];
-            const to = fm[2];
-            if (
-              from !== to &&
-              !ROSTER_NON_AIRPORT_TOKENS.has(from) &&
-              !ROSTER_NON_AIRPORT_TOKENS.has(to) &&
-              (AIRPORT_TIER_BY_IATA[from] || AIRPORT_TIER_BY_IATA[to] || from === homeBase || to === homeBase)
-            ) {
-              legs.push({ from, to });
-            }
-          }
-        }
-
-        if (legs.length === 0) {
-          const tokens = upper.match(/\b[A-Z]{3}\b/g) || [];
-          const validAirports = tokens.filter(
-            (t) => !ROSTER_NON_AIRPORT_TOKENS.has(t) && (AIRPORT_TIER_BY_IATA[t] || t === homeBase)
-          );
-          if (validAirports.length >= 2) {
-            let isChained = true;
-            for (let i = 0; i < validAirports.length - 1; i++) {
-              if (validAirports[i] === validAirports[i + 1]) {
-                isChained = false;
-                break;
-              }
-            }
-            if (isChained && validAirports.length >= 3 && validAirports.length <= 5) {
-              for (let i = 0; i < validAirports.length - 1; i++) {
-                legs.push({ from: validAirports[i], to: validAirports[i + 1] });
-              }
-            } else {
-              for (let i = 0; i + 1 < validAirports.length; i += 2) {
-                if (validAirports[i] !== validAirports[i + 1]) {
-                  legs.push({ from: validAirports[i], to: validAirports[i + 1] });
-                }
-              }
-            }
-          }
-        }
-
-        if (legs.length === 0) return;
-
-        const cappedCount = Math.min(4, Math.max(1, legs.length));
-        const detailsLabel = cappedCount === 1 ? '1 Sector' : `${cappedCount} Sectors`;
-
-        const firstGroupLegs = cappedCount === 1 ? legs.slice(0, 1) : legs.slice(0, 2);
-        const secondGroupLegs = cappedCount > 2 ? legs.slice(2, cappedCount) : [];
-
-        const tier1 = inferTierFromLegs(firstGroupLegs, homeBase);
-        const route1Obj = AMS_SECTOR_ROUTES.find((r) => r.tier === tier1);
-        const sector1Code = route1Obj ? route1Obj.code : 'MEDIUM';
-
-        let sector2Code = '';
-        if (secondGroupLegs.length > 0) {
-          const tier2 = inferTierFromLegs(secondGroupLegs, homeBase);
-          const route2Obj = AMS_SECTOR_ROUTES.find((r) => r.tier === tier2);
-          sector2Code = route2Obj ? route2Obj.code : 'MEDIUM';
-        }
-
-        const legSummary = legs
-          .slice(0, 4)
-          .map((l) => `${l.from}-${l.to}`)
-          .join(' / ');
-
-        scheduleByDate[dateStr] = {
-          dateStr,
-          sectorCount: cappedCount,
-          details: detailsLabel,
-          sector1: sector1Code,
-          sector2: sector2Code,
-          legSummary
-        };
-      });
-
-      const monthAbbrList = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
-      const monthYearLabel = `${monthAbbrList[detectedMonth - 1] || ''} ${detectedYear}`.trim();
-
-      return {
-        scheduleByDate,
-        monthYearLabel,
-        daysCount: Object.keys(scheduleByDate).length
-      };
-    };
 
     const formatCurrency = (value) => {
       return new Intl.NumberFormat('en-IE', {
@@ -2188,7 +1929,7 @@
       const monthAbbreviations = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
       const formatMonth = (m) => monthAbbreviations[m - 1] || String(m).padStart(2, '0');
 
-      const rosterPdfInputRef = useRef(null);
+      const rosterCsvInputRef = useRef(null);
       const [isImportingRoster, setIsImportingRoster] = useState(false);
       const [rosterImportStatus, setRosterImportStatus] = useState('');
       const [rosterCsvModal, setRosterCsvModal] = useState(null);
@@ -2213,123 +1954,44 @@
         }
       }, [rosterSchedule]);
 
-      const extractTextFromPdfFile = async (file) => {
-        const arrayBuffer = await file.arrayBuffer();
-        if (!window.pdfjsLib && navigator.onLine) {
-          await new Promise((resolve, reject) => {
-            const script = document.createElement('script');
-            script.src = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
-            script.onload = resolve;
-            script.onerror = reject;
-            document.head.appendChild(script);
-          });
-        }
-        if (!window.pdfjsLib) {
-          throw new Error('PDF reader library unavailable offline');
-        }
-        window.pdfjsLib.GlobalWorkerOptions.workerSrc =
-          'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
-
-        const loadingTask = window.pdfjsLib.getDocument({ data: arrayBuffer });
-        const pdf = await loadingTask.promise;
-        const pageTexts = [];
-
-        for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
-          const page = await pdf.getPage(pageNum);
-          const textContent = await page.getTextContent();
-          const rows = [];
-          textContent.items.forEach((item) => {
-            if (!item.str || !item.str.trim()) return;
-            const y = Math.round(item.transform[5]);
-            const x = item.transform[4];
-            let row = rows.find((r) => Math.abs(r.y - y) <= 4);
-            if (!row) {
-              row = { y, items: [] };
-              rows.push(row);
-            }
-            row.items.push({ x, str: item.str });
-          });
-          rows.sort((a, b) => b.y - a.y);
-          const pageLines = rows.map((r) =>
-            r.items
-              .sort((a, b) => a.x - b.x)
-              .map((it) => it.str)
-              .join(' ')
-          );
-          pageTexts.push(pageLines.join('\n'));
-        }
-
-        return pageTexts.join('\n');
-      };
-
-      const handleImportRosterPdf = async (e) => {
+      const handleImportRosterCsv = async (e) => {
         const file = e.target.files?.[0];
         if (!file) return;
 
         setIsImportingRoster(true);
-        const isCsvFile =
-          file.type === 'text/csv' ||
-          file.type === 'application/vnd.ms-excel' ||
-          /\.csv$/i.test(file.name || '');
-
-        setRosterImportStatus(isCsvFile ? 'Reading roster CSV...' : 'Reading roster PDF...');
+        setRosterImportStatus('Reading roster CSV...');
 
         try {
-          const rawText = isCsvFile
-            ? await file.text()
-            : await extractTextFromPdfFile(file);
-
-          const commuteDaysParsed = isCsvFile
-            ? parseCommuteDaysFromRosterCsv(rawText, profileData.baseCode)
-            : parseCommuteDaysFromRosterText(rawText);
-
+          const rawText = await file.text();
+          const commuteDaysParsed = parseCommuteDaysFromRosterCsv(rawText, profileData.baseCode);
           const commuteCount = Object.keys(commuteDaysParsed).length;
+
           setCommuteSchedule((prev) => ({
             ...prev,
             ...commuteDaysParsed
           }));
 
-          if (isCsvFile) {
-            const sortedDays = Object.values(commuteDaysParsed).sort((a, b) =>
-              a.dateStr.localeCompare(b.dateStr)
-            );
-            setRosterCsvModal({
-              fileName: file.name || 'roster.csv',
-              commuteCount,
-              days: sortedDays
-            });
-            setRosterImportStatus(
-              commuteCount > 0
-                ? `Loaded ${commuteCount} commute day${commuteCount > 1 ? 's' : ''} from Report times`
-                : 'No rows with HH:MM Report times found in CSV'
-            );
-          } else {
-            const parsed = parseRosterPdfText(
-              rawText,
-              profileData.baseCode || 'AMS',
-              yearVal,
-              monthVal
-            );
-            if (parsed.daysCount > 0 || commuteCount > 0) {
-              setRosterSchedule((prev) => ({
-                ...prev,
-                ...parsed.scheduleByDate
-              }));
-              setRosterImportStatus(
-                `Loaded ${Math.max(parsed.daysCount, commuteCount)} commute day${
-                  Math.max(parsed.daysCount, commuteCount) > 1 ? 's' : ''
-                }${parsed.monthYearLabel ? ` (${parsed.monthYearLabel})` : ''}`
-              );
-            } else {
-              setRosterImportStatus('No flying sectors or airport duties detected in PDF');
-            }
-          }
+          const sortedDays = Object.values(commuteDaysParsed).sort((a, b) =>
+            a.dateStr.localeCompare(b.dateStr)
+          );
+
+          setRosterCsvModal({
+            fileName: file.name || 'roster.csv',
+            commuteCount,
+            days: sortedDays
+          });
+
+          setRosterImportStatus(
+            commuteCount > 0
+              ? `Loaded ${commuteCount} commute day${commuteCount > 1 ? 's' : ''} from Report times`
+              : 'No rows with HH:MM Report times found in CSV'
+          );
         } catch (err) {
-          console.error('Roster import error:', err);
-          setRosterImportStatus(isCsvFile ? 'Could not read roster CSV' : 'Could not read roster PDF');
+          console.error('Roster CSV import error:', err);
+          setRosterImportStatus('Could not read roster CSV');
         } finally {
           setIsImportingRoster(false);
-          if (rosterPdfInputRef.current) rosterPdfInputRef.current.value = '';
+          if (rosterCsvInputRef.current) rosterCsvInputRef.current.value = '';
         }
       };
 
@@ -6083,34 +5745,6 @@
                           </div>
                         </div>
 
-                        <div className="bg-[#030712]/50 border border-[#00E5FF]/15 rounded-lg p-2 flex flex-col gap-0.5">
-                          <label
-                            htmlFor="profile-monthly-basic-salary"
-                            className="text-[10px] text-[#00E5FF] uppercase tracking-wider font-semibold"
-                          >
-                            Monthly Basic Salary (€) <span className="text-gray-400">(Optional)</span>
-                          </label>
-                          <div className="relative flex items-center h-[30px] bg-[#0F172A] border border-[#00E5FF]/20 focus-within:border-[#00E5FF] rounded-md px-2.5">
-                            <input
-                              id="profile-monthly-basic-salary"
-                              type="text"
-                              inputMode="decimal"
-                              value={profileData.monthlyBasicSalary}
-                              onChange={(e) => {
-                                const cleaned = sanitizeDecimalInput(e.target.value);
-                                setProfileData((prev) => ({ ...prev, monthlyBasicSalary: cleaned }));
-                                setIsProfileDirty(true);
-                                if (profileSavedNotice) setProfileSavedNotice('');
-                              }}
-                              placeholder="Used to calculate you WFLY payments"
-                              className="w-full bg-transparent text-sm text-white outline-none input-clean pr-4"
-                            />
-                            {String(profileData.monthlyBasicSalary || '').trim() !== '' && (
-                              <span className="text-xs font-numbers text-[#00E5FF]/80 ml-1 select-none">€</span>
-                            )}
-                          </div>
-                        </div>
-
                         <div className="bg-[#030712]/50 border border-[#00E5FF]/25 rounded-lg p-2 flex flex-col gap-0.5">
                           <label
                             htmlFor="profile-base-code"
@@ -6135,6 +5769,34 @@
                               profileData.baseCode ? 'uppercase' : 'normal-case'
                             }`}
                           />
+                        </div>
+
+                        <div className="bg-[#030712]/50 border border-[#00E5FF]/15 rounded-lg p-2 flex flex-col gap-0.5">
+                          <label
+                            htmlFor="profile-monthly-basic-salary"
+                            className="text-[10px] text-[#00E5FF] uppercase tracking-wider font-semibold"
+                          >
+                            Monthly Basic Salary (€) <span className="text-gray-400">(Optional)</span>
+                          </label>
+                          <div className="relative flex items-center h-[30px] bg-[#0F172A] border border-[#00E5FF]/20 focus-within:border-[#00E5FF] rounded-md px-2.5">
+                            <input
+                              id="profile-monthly-basic-salary"
+                              type="text"
+                              inputMode="decimal"
+                              value={profileData.monthlyBasicSalary}
+                              onChange={(e) => {
+                                const cleaned = sanitizeDecimalInput(e.target.value);
+                                setProfileData((prev) => ({ ...prev, monthlyBasicSalary: cleaned }));
+                                setIsProfileDirty(true);
+                                if (profileSavedNotice) setProfileSavedNotice('');
+                              }}
+                              placeholder="Calculates your WFLY payments"
+                              className="w-full bg-transparent text-sm text-white outline-none input-clean pr-4"
+                            />
+                            {String(profileData.monthlyBasicSalary || '').trim() !== '' && (
+                              <span className="text-xs font-numbers text-[#00E5FF]/80 ml-1 select-none">€</span>
+                            )}
+                          </div>
                         </div>
 
                         <div className="bg-[#030712]/50 border border-[#00E5FF]/15 rounded-lg p-2 flex flex-col gap-0.5">
@@ -6164,7 +5826,7 @@
                           <span className="text-[11px] font-mono text-[#00FF87]">{profileSavedNotice}</span>
                         ) : (
                           <span className="text-[10px] font-mono text-gray-400">
-                            Crew ID, First Name, Role, Bijzonder %, and 3-letter Base are required
+                            Crew ID, Name, Role, Bijzonder %, and Base are required
                           </span>
                         )}
 
@@ -6187,7 +5849,7 @@
                     />
                     <div className="flex items-center justify-between gap-2 mb-1.5">
                       <span className="text-xs font-mono uppercase tracking-widest text-[#C084FC] font-semibold">
-                        Monthly Roster Import (CSV / PDF)
+                        Monthly Roster Import (CSV)
                       </span>
                       <span className="text-[10px] font-mono text-[#00E5FF]/70 uppercase">
                         {Object.keys(commuteSchedule).length} Commute Days
@@ -6195,15 +5857,15 @@
                     </div>
 
                     <p className="text-[11px] font-mono text-gray-300 leading-snug mb-2">
-                      Upload your roster CSV (uses rows with a <span className="text-[#00E5FF]">Report times</span> <span className="text-[#00E5FF]">HH:MM</span> value for commute days) or roster PDF.
+                      Upload your roster in CSV FORMAT (You can get it from the eCrew website on your PC or Mac: go to "My Schedule" then click on "PRINT", choose "EXPORT TO" which looks like a diskette, and choose CSV, you can then send it to your phone in your preferred way =).
                     </p>
 
                     <div className="flex items-center justify-between gap-2 flex-wrap">
                       <input
-                        ref={rosterPdfInputRef}
+                        ref={rosterCsvInputRef}
                         type="file"
-                        accept=".csv,text/csv,application/pdf,.pdf"
-                        onChange={handleImportRosterPdf}
+                        accept=".csv,text/csv"
+                        onChange={handleImportRosterCsv}
                         className="hidden"
                       />
 
@@ -6231,11 +5893,11 @@
                           <button
                             type="button"
                             disabled={isImportingRoster}
-                            onClick={() => rosterPdfInputRef.current?.click()}
+                            onClick={() => rosterCsvInputRef.current?.click()}
                             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#C084FC]/15 hover:bg-[#C084FC]/25 border border-[#C084FC]/60 text-[#C084FC] shadow-[0_0_12px_rgba(192,132,252,0.3)] hover:shadow-[0_0_16px_rgba(192,132,252,0.5)] text-[10px] font-mono font-bold uppercase tracking-wider transition-all disabled:opacity-40"
                           >
                             <IconUpload size={12} />
-                            <span>{isImportingRoster ? 'Importing PDF...' : 'Import Roster PDF'}</span>
+                            <span>{isImportingRoster ? 'Importing CSV...' : 'Import Roster CSV'}</span>
                           </button>
                         </div>
 
@@ -6668,13 +6330,17 @@
                       <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 mb-3">
                         {comparisonCards.map((card) => {
                           const isLowest = transitMonthAnalysis.bestOption.key === card.key;
+                          const isAdvisedSub =
+                            isLowest && (card.key === 'SUB_1' || card.key === 'SUB_2');
                           const isSelectedChoice = activeChoiceKey === card.key;
                           const isMoreExpensive = card.total > transitMonthAnalysis.bestOption.total;
                           return (
                             <div
                               key={card.key}
                               className={`bg-[#030712]/65 rounded-xl p-3 border transition-all flex flex-col justify-between gap-1.5 ${
-                                isLowest
+                                isAdvisedSub
+                                  ? 'border-[#00FF87] shadow-[0_0_16px_rgba(0,255,135,0.22)]'
+                                  : isLowest
                                   ? `${card.borderClass} shadow-[0_0_16px_rgba(0,255,135,0.22)]`
                                   : isMoreExpensive
                                   ? 'border-red-500 shadow-[0_0_12px_rgba(239,68,68,0.22)]'
